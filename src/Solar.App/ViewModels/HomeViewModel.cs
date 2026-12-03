@@ -161,6 +161,7 @@ public sealed partial class HomeViewModel : ViewModelBase
             IsBusy = true;
             ErrorMessage = null;
 
+            var previousId = SelectedVersion?.Id;
             var versions = await _versions.GetAllAsync();
             Versions.Clear();
             foreach (var instance in versions)
@@ -171,11 +172,11 @@ public sealed partial class HomeViewModel : ViewModelBase
             // 版本列表重载后，之前那次「没有版本」的警告不再适用
             IsNoVersionWarningOpen = false;
 
-            // 卡片打开期间（启动中、失败待重试）按 Id 重新绑定选中项，
-            // 既不改变用户选中的版本，也不会因为列表重建让 ComboBox 丢选中。
+            // 尽量保留用户先前选中的版本，不再每次回到主页都重置为第一项
             if (!IsLaunchCardOpen)
             {
-                SelectedVersion = Versions.FirstOrDefault();
+                SelectedVersion = Versions.FirstOrDefault(item => item.Id == previousId)
+                                  ?? Versions.FirstOrDefault();
             }
             else if (SelectedVersion is { } selected)
             {
@@ -247,7 +248,7 @@ public sealed partial class HomeViewModel : ViewModelBase
 
         var downloadProgress = new Progress<DownloadProgress>(p =>
         {
-            if (!ReferenceEquals(_tracker, tracker))
+            if (!IsLaunching || !ReferenceEquals(_tracker, tracker))
             {
                 return;
             }
@@ -270,7 +271,7 @@ public sealed partial class HomeViewModel : ViewModelBase
 
         var stageProgress = new Progress<LaunchStageChanged>(s =>
         {
-            if (!ReferenceEquals(_tracker, tracker))
+            if (!IsLaunching || !ReferenceEquals(_tracker, tracker))
             {
                 return;
             }
@@ -318,17 +319,13 @@ public sealed partial class HomeViewModel : ViewModelBase
             ScheduleAutoCollapse(tracker, TimeSpan.FromSeconds(2.5));
 
             // 进程起来不等于窗口已经出现，设置里的“最小化/关闭启动器”等窗口出来再执行。
-            // 不 await：启动流程到此结束，按钮要立刻恢复可用。
+            // 不 await：启动流程到此结束，按钮要立刻恢复可用；退出后统一释放 Process 句柄。
             var afterLaunch = _settings.Current.AfterLaunchAction;
-            if (afterLaunch != AfterLaunchAction.Nothing)
-            {
-                _ = ApplyAfterLaunchActionAsync(process, afterLaunch);
-            }
+            var afterLaunchTask = afterLaunch != AfterLaunchAction.Nothing
+                ? ApplyAfterLaunchActionAsync(process, afterLaunch)
+                : Task.CompletedTask;
 
-            // 进程观察者要活过启动 CTS 的释放，所以这里用 None；目前只记录退出日志
-            _ = process.WaitForExitAsync(CancellationToken.None).ContinueWith(
-                _ => _logger.LogInformation("游戏进程已退出: {Name}", instance.Name),
-                TaskScheduler.Default);
+            _ = ObserveProcessLifetimeAsync(process, instance.Name, afterLaunchTask);
         }
         catch (OperationCanceledException)
         {
@@ -375,22 +372,29 @@ public sealed partial class HomeViewModel : ViewModelBase
                 return;
             }
 
-            // 窗口操作必须在 UI 线程上做
+            // 窗口操作必须在 UI 线程上做；主窗口可能在等待期间已关闭，lambda 内必须兜底捕获
             window.DispatcherQueue.TryEnqueue(() =>
             {
-                switch (action)
+                try
                 {
-                    case AfterLaunchAction.Minimize:
-                        if (window.AppWindow.Presenter is OverlappedPresenter presenter)
-                        {
-                            presenter.Minimize();
-                        }
+                    switch (action)
+                    {
+                        case AfterLaunchAction.Minimize:
+                            if (window.AppWindow?.Presenter is OverlappedPresenter presenter)
+                            {
+                                presenter.Minimize();
+                            }
 
-                        break;
+                            break;
 
-                    case AfterLaunchAction.Close:
-                        window.Close();
-                        break;
+                        case AfterLaunchAction.Close:
+                            window.Close();
+                            break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "游戏启动后处理启动器窗口失败");
                 }
             });
         }
@@ -398,6 +402,31 @@ public sealed partial class HomeViewModel : ViewModelBase
         {
             // 收起窗口失败不该影响已经启动的游戏
             _logger.LogWarning(ex, "游戏启动后处理启动器窗口失败");
+        }
+    }
+
+    private async Task ObserveProcessLifetimeAsync(Process process, string versionName, Task afterLaunchTask)
+    {
+        try
+        {
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            _logger.LogInformation("游戏进程已退出: {Name}", versionName);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "等待游戏进程退出失败: {Name}", versionName);
+        }
+        finally
+        {
+            try
+            {
+                await afterLaunchTask.ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+
+            process.Dispose();
         }
     }
 

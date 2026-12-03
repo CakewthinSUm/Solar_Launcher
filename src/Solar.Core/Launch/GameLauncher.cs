@@ -43,36 +43,87 @@ public sealed class GameLauncher(AppPaths paths, ILogger<GameLauncher> logger) :
             startInfo.ArgumentList.Add(argument);
         }
 
-        var logPath = Path.Combine(paths.Logs, $"game-{context.Game.Id}-{DateTimeOffset.Now:yyyyMMdd-HHmmss}.log");
+        Directory.CreateDirectory(paths.Logs);
+        var logPath = Path.Combine(paths.Logs, $"game-{context.Game.Id}-{DateTimeOffset.Now:yyyyMMdd-HHmmss-fff}.log");
         logger.LogInformation("启动游戏，日志: {LogPath}", logPath);
 
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
 
-        // 游戏输出可能很多，必须异步写盘，否则管道写满会让进程卡住
+        // 游戏输出可能很多，必须异步写盘，否则管道写满会让进程卡住。
+        // stdout 与 stderr 并发回调，需要加锁串行写入，并在两条流都收到 EOF (e.Data == null) 后才关闭日志流，
+        // 避免 process.Exited 早于最后几行崩溃输出到达而截断日志。
         var logWriter = new StreamWriter(logPath, append: false) { AutoFlush = true };
-        process.OutputDataReceived += (_, e) => WriteLine(logWriter, e.Data);
-        process.ErrorDataReceived += (_, e) => WriteLine(logWriter, e.Data);
-        process.Exited += (_, _) =>
-        {
-            try
-            {
-                logWriter.Flush();
-                logWriter.Dispose();
-            }
-            catch
-            {
-                // 进程已退出，写日志失败不影响后续处理
-            }
-        };
+        var logLock = new object();
+        var openStreams = 2;
+        var disposed = false;
 
-        if (!process.Start())
+        void HandleOutput(string? line)
         {
-            logWriter.Dispose();
-            throw new InvalidOperationException("无法启动游戏进程。");
+            lock (logLock)
+            {
+                if (disposed)
+                {
+                    return;
+                }
+
+                if (line is null)
+                {
+                    if (--openStreams <= 0)
+                    {
+                        disposed = true;
+                        try
+                        {
+                            logWriter.Flush();
+                            logWriter.Dispose();
+                        }
+                        catch
+                        {
+                        }
+                    }
+
+                    return;
+                }
+
+                try
+                {
+                    logWriter.WriteLine(line);
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (IOException)
+                {
+                }
+            }
         }
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        process.OutputDataReceived += (_, e) => HandleOutput(e.Data);
+        process.ErrorDataReceived += (_, e) => HandleOutput(e.Data);
+
+        try
+        {
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("无法启动游戏进程。");
+            }
+
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+        }
+        catch
+        {
+            lock (logLock)
+            {
+                if (!disposed)
+                {
+                    disposed = true;
+                    logWriter.Dispose();
+                }
+            }
+
+            process.Dispose();
+            throw;
+        }
 
         logger.LogInformation(
             "游戏进程已启动: pid={Pid}, java={Java}",
@@ -80,22 +131,5 @@ public sealed class GameLauncher(AppPaths paths, ILogger<GameLauncher> logger) :
             context.JavaPath);
 
         return new LaunchedGame(process, logPath);
-    }
-
-    private static void WriteLine(TextWriter writer, string? line)
-    {
-        if (line is null)
-        {
-            return;
-        }
-
-        try
-        {
-            writer.WriteLine(line);
-        }
-        catch (ObjectDisposedException)
-        {
-            // 进程退出时日志流可能已关闭
-        }
     }
 }

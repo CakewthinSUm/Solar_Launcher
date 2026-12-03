@@ -130,13 +130,46 @@ public sealed partial class VersionScanner(MinecraftPaths paths, ILogger<Version
             detail.Type, directory);
     }
 
+    private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
     private static ModLoader DetectLoader(string versionId, VersionDetail detail)
     {
-        // 四个 id 拼起来找关键字，任何一处命中都算
+        // 先看 JSON 里的结构化信息（MainClass + Libraries），这样重命名后的 Forge/NeoForge 1.17+
+        // （MainClass 为 BootstrapLauncher）也能被准确识别，不会误判成原版。
+        var structured = string.Join('\n',
+            detail.MainClass?.ToLowerInvariant() ?? "",
+            string.Join('\n', detail.Libraries.Select(l => l.Name.ToLowerInvariant())));
+
+        if (structured.Contains("neoforged") || structured.Contains("neoforge"))
+        {
+            return ModLoader.NeoForge;
+        }
+
+        if (structured.Contains("minecraftforge") || structured.Contains("forge"))
+        {
+            return ModLoader.Forge;
+        }
+
+        if (structured.Contains("quiltmc") || structured.Contains("quilt"))
+        {
+            return ModLoader.Quilt;
+        }
+
+        if (structured.Contains("fabricmc") || structured.Contains("fabric"))
+        {
+            return ModLoader.Fabric;
+        }
+
+        // 回退到 id / inheritsFrom 关键字（兼容无库列表的简化版本 JSON）
         var haystack = string.Join('\n',
             versionId.ToLowerInvariant(),
-            detail.InheritsFrom?.ToLowerInvariant() ?? "",
-            detail.MainClass?.ToLowerInvariant() ?? "");
+            detail.InheritsFrom?.ToLowerInvariant() ?? "");
 
         // NeoForge 必须排在 Forge 前面：它的 id 里也含 "forge"
         if (haystack.Contains("neoforge"))
@@ -270,16 +303,27 @@ public sealed partial class VersionScanner(MinecraftPaths paths, ILogger<Version
         var builder = new StringBuilder(versionId.Length);
         foreach (var ch in versionId)
         {
-            builder.Append(Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch);
+            builder.Append(Array.IndexOf(InvalidFileNameChars, ch) >= 0 ? '_' : ch);
         }
 
         var id = builder.ToString().Trim().TrimEnd('.');
-        return id.Length switch
+        if (id.Length > 64)
         {
-            0 => Guid.NewGuid().ToString("N")[..12],
-            > 64 => id[..64],
-            _ => id,
-        };
+            id = id[..64].Trim().TrimEnd('.');
+        }
+
+        if (id.Length == 0 || id is "." or "..")
+        {
+            return Guid.NewGuid().ToString("N")[..12];
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(id);
+        if (ReservedDeviceNames.Contains(stem))
+        {
+            id = "_" + id;
+        }
+
+        return id;
     }
 
     [GeneratedRegex(@"\d+\.\d+(?:\.\d+)?")]
@@ -323,7 +367,18 @@ public sealed partial class VersionScanner(MinecraftPaths paths, ILogger<Version
                 }
             }
 
-            return left.Length.CompareTo(right.Length);
+            if (left.Length == right.Length)
+            {
+                return 0;
+            }
+
+            // 共同前缀相同时：若较长一方多出的是非数字段（如 1.21.4-pre1 / 1.21.4-rc1），
+            // 正式版（较短一方，1.21.4）应更新；若多出的是数字段（如 1.21.1 vs 1.21），较长一方更新。
+            var extraSegment = left.Length > right.Length ? left[length] : right[length];
+            var extraIsNumber = int.TryParse(extraSegment, out _);
+            return left.Length > right.Length
+                ? (extraIsNumber ? 1 : -1)
+                : (extraIsNumber ? -1 : 1);
         }
 
         private static int CompareSegment(string left, string right)

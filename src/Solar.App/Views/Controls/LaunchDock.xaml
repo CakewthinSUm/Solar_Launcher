@@ -17,19 +17,24 @@
     -->
     <Grid
         x:Name="DockRoot"
+        MaxWidth="1064"
         Margin="24,0,24,24"
         SizeChanged="DockRoot_SizeChanged">
 
-        <!-- 卡片表面。空闲时透明且尺寸为 0，展开时才是可见的卡片。 -->
+        <!-- 卡片表面。空闲时透明且尺寸为 0，展开时才是可见的卡片（遵循 Windows 11 悬浮层 32 阴影）。 -->
         <Border
             x:Name="Surface"
             HorizontalAlignment="Right"
             VerticalAlignment="Bottom"
             Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}"
             BorderThickness="1"
             CornerRadius="{StaticResource OverlayCornerRadius}"
-            Opacity="0">
+            Opacity="0"
+            Translation="0,0,32">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
 
             <!--
                 Border 的 CornerRadius 只裁剪背景，不裁剪子元素；
@@ -100,7 +105,10 @@
                              用不确定进度条表示"正在处理"更诚实 -->
                         <ProgressBar
                             VerticalAlignment="Center"
-                            IsIndeterminate="True" />
+                            IsIndeterminate="{x:Bind ViewModel.IsLaunchRunning, Mode=OneWay}"
+                            Maximum="1"
+                            ShowError="{x:Bind ViewModel.IsLaunchFailed, Mode=OneWay}"
+                            Value="1" />
 
                         <!-- 百分比从 0% 变成 100% 时列宽不能跟着变：进度条宽度一变就会被
                              重新测量，不确定动画会从头播放，看起来像每个阶段都闪一下。

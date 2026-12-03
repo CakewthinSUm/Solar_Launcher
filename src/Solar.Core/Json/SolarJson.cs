@@ -13,7 +13,7 @@ public static class SolarJson
     public static JsonSerializerOptions Options { get; } = Create();
 
     /// <summary>仅用于下载清单等超大文件，输出更紧凑。</summary>
-    public static JsonSerializerOptions Compact { get; } = Create();
+    public static JsonSerializerOptions Compact { get; } = Create(indented: false);
 
     /// <summary>
     /// Mojang 原生写法的版本 JSON：camelCase 字段名。
@@ -33,12 +33,12 @@ public static class SolarJson
         return options;
     }
 
-    private static JsonSerializerOptions Create() => new()
+    private static JsonSerializerOptions Create(bool indented = true) => new()
     {
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
-        WriteIndented = true,
+        WriteIndented = indented,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new ArgumentEntryConverter() },

@@ -144,6 +144,9 @@ public sealed partial class AddonInstallDialogViewModel : ViewModelBase
         _version = version;
         _instance = instance;
 
+        OnPropertyChanged(nameof(Type));
+        OnPropertyChanged(nameof(IsDataPack));
+
         TypeLabel = project.ProjectType.DisplayName();
         Header = $"安装 {project.Title} {version.VersionNumber}";
 
@@ -236,6 +239,11 @@ public sealed partial class AddonInstallDialogViewModel : ViewModelBase
 
             var progress = new Progress<DownloadProgress>(p =>
             {
+                if (!IsInstalling)
+                {
+                    return;
+                }
+
                 ProgressValue = total == 0 ? 0 : (double)p.CompletedFiles / total;
                 ProgressText = string.IsNullOrEmpty(p.CurrentFile)
                     ? $"已完成 {p.CompletedFiles}/{total}"
@@ -274,12 +282,23 @@ public sealed partial class AddonInstallDialogViewModel : ViewModelBase
         {
             IsInstalling = false;
             _taskbar.Reset();
+            _cts?.Dispose();
+            _cts = null;
             RefreshSummary();
         }
     }
 
     /// <summary>用户点「取消」或关掉对话框：中止正在进行的下载。</summary>
-    public void Cancel() => _cts?.Cancel();
+    public void Cancel()
+    {
+        try
+        {
+            _cts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
 
     private void UpdateTargetDirectory()
     {
@@ -334,8 +353,11 @@ public sealed partial class AddonInstallDialogViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasTargetWarning));
     }
 
+    private int _planRequest;
+
     private async Task RebuildPlanAsync()
     {
+        var requestId = ++_planRequest;
         Items.Clear();
 
         if (_project is not { } project || _version is not { } version || _instance is not { } instance)
@@ -358,6 +380,12 @@ public sealed partial class AddonInstallDialogViewModel : ViewModelBase
                 instance.MinecraftVersion,
                 project.ProjectType.UsesLoader() ? instance.Loader : null);
 
+            if (requestId != _planRequest)
+            {
+                return;
+            }
+
+            Items.Clear();
             foreach (var item in plan.Items)
             {
                 // 聚合层不知道目标版本，这里补上「是否已存在」的判断
@@ -371,6 +399,11 @@ public sealed partial class AddonInstallDialogViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
+            if (requestId != _planRequest)
+            {
+                return;
+            }
+
             // 前置查不到时仍然允许只装主文件：清单里保留目标版本这一项
             ErrorMessage = "解析前置失败，只会安装选中的文件本身：" + ex.Message;
             Items.Clear();
@@ -383,8 +416,11 @@ public sealed partial class AddonInstallDialogViewModel : ViewModelBase
         }
         finally
         {
-            IsBusy = false;
-            RefreshSummary();
+            if (requestId == _planRequest)
+            {
+                IsBusy = false;
+                RefreshSummary();
+            }
         }
     }
 

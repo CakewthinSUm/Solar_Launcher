@@ -48,7 +48,12 @@ public static class SolarServiceCollectionExtensions
         services.AddSingleton<LaunchContextFactory>();
         services.AddSingleton<IGameLaunchService, GameLaunchService>();
 
-        services.AddHttpClient<IVersionManifestService, VersionManifestService>(ConfigureHttpClient);
+        services.AddHttpClient(CoreHttpClientName, ConfigureHttpClient);
+        services.AddSingleton<IVersionManifestService>(sp => new VersionManifestService(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(CoreHttpClientName),
+            sp.GetRequiredService<AppPaths>(),
+            sp.GetRequiredService<ISettingsService>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VersionManifestService>>()));
         services.AddHttpClient<IVersionResolver, VersionResolver>(ConfigureHttpClient);
         services.AddHttpClient<IAssetIndexService, AssetIndexService>(ConfigureHttpClient);
 
@@ -121,6 +126,9 @@ public static class SolarServiceCollectionExtensions
         services.AddHttpClient<ILiteLoaderService, LiteLoaderService>(ConfigureHttpClient);
     }
 
+    /// <summary>通用元数据请求客户端。</summary>
+    private const string CoreHttpClientName = "core";
+
     /// <summary>模组 API 客户端的名字，与文件下载用的 client 区分开。</summary>
     private const string ModHttpClientName = "mods";
 
@@ -128,13 +136,13 @@ public static class SolarServiceCollectionExtensions
     {
         // Modrinth 明确要求 UA 能识别调用方，通用的库字符串容易被限流。
         client.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "SolarLauncher/0.1 (+https://github.com/CakewthinSUm/Solar_Launcher)");
+            "SolarLauncher/0.2 (+https://github.com/CakewthinSUm/Solar_Launcher)");
         client.Timeout = TimeSpan.FromMinutes(2);
     }
 
     private static void ConfigureHttpClient(HttpClient client)
     {
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("SolarLauncher/0.1");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("SolarLauncher/0.2");
         client.Timeout = TimeSpan.FromMinutes(5);
     }
 }

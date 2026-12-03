@@ -147,6 +147,7 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
             VersionSummary = $"{_instance.MinecraftVersion} · {_instance.DisplayLoader}";
             VersionIdInput = _instance.Id;
             VersionIsolation = _instance.VersionIsolation;
+            OnPropertyChanged(nameof(EffectiveGameDirectory));
             CustomWindowTitle = _instance.CustomWindowTitle ?? "";
             IsFavorite = _instance.IsFavorite;
             IconPath = _instance.IconPath;

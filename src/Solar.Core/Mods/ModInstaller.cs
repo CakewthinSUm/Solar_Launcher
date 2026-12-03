@@ -67,9 +67,14 @@ public sealed class ModInstaller(
                 throw new InvalidOperationException("数据包必须指定要安装到的存档。");
             }
 
-            // world 来自存档列表，但仍做一次包含性检查，避免外部传入 ../ 之类
-            var name = Path.GetFileName(world.Trim());
-            if (!string.Equals(name, world.Trim(), StringComparison.OrdinalIgnoreCase))
+            // world 来自存档列表，但仍做一次包含性检查，避免外部传入 ../ 或 .. 之类
+            var trimmed = world.Trim();
+            var name = Path.GetFileName(trimmed);
+            if (string.IsNullOrEmpty(name)
+                || name is "." or ".."
+                || !string.Equals(name, trimmed, StringComparison.OrdinalIgnoreCase)
+                || trimmed.Contains(Path.DirectorySeparatorChar)
+                || trimmed.Contains(Path.AltDirectorySeparatorChar))
             {
                 throw new InvalidOperationException($"无效的存档名：{world}");
             }
@@ -91,7 +96,8 @@ public sealed class ModInstaller(
             return false;
         }
 
-        return File.Exists(Path.Combine(GetContentDirectory(instance, type, world), file.FileName));
+        var target = TryResolveSafeFilePath(GetContentDirectory(instance, type, world), file.FileName);
+        return target is not null && File.Exists(target);
     }
 
     public IReadOnlyList<string> GetWorlds(GameVersion? instance)
@@ -150,17 +156,21 @@ public sealed class ModInstaller(
 
             var item = pending[i];
             var version = item.Version!;
-            var target = Path.Combine(directory, version.File.FileName);
+            var target = ResolveSafeFilePath(directory, version.File.FileName);
 
             if (File.Exists(target) && !overwrite)
             {
                 skipped++;
                 files.Add(version.File.FileName);
                 logger.LogInformation("跳过已存在的内容文件: {File}", version.File.FileName);
+                progress?.Report(new DownloadProgress(installed + skipped, pending.Count, 0, 0)
+                {
+                    CurrentFile = version.File.FileName,
+                });
                 continue;
             }
 
-            progress?.Report(new DownloadProgress(installed, pending.Count, 0, 0)
+            progress?.Report(new DownloadProgress(installed + skipped, pending.Count, 0, 0)
             {
                 CurrentFile = version.File.FileName,
             });
@@ -172,7 +182,37 @@ public sealed class ModInstaller(
             logger.LogInformation("已安装 {Type} {Name} → {Path}", type.DisplayName(), item.Project.Title, target);
         }
 
-        progress?.Report(new DownloadProgress(installed, pending.Count, 0, 0));
+        progress?.Report(new DownloadProgress(installed + skipped, pending.Count, 0, 0));
         return new ModInstallResult(installed, skipped, files);
+    }
+
+    /// <summary>
+    /// 校验上游返回的文件名，禁止路径穿越（../、绝对路径、目录分隔符或非法字符）。
+    /// </summary>
+    internal static string ResolveSafeFilePath(string directory, string fileName) =>
+        TryResolveSafeFilePath(directory, fileName)
+        ?? throw new InvalidOperationException($"无效的远程文件名：{fileName}");
+
+    private static string? TryResolveSafeFilePath(string directory, string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return null;
+        }
+
+        var trimmed = fileName.Trim();
+        if (trimmed is "." or ".."
+            || Path.IsPathRooted(trimmed)
+            || trimmed.Contains(Path.DirectorySeparatorChar)
+            || trimmed.Contains(Path.AltDirectorySeparatorChar)
+            || trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || !string.Equals(Path.GetFileName(trimmed), trimmed, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var combined = Path.GetFullPath(Path.Combine(directory, trimmed));
+        return combined.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? combined : null;
     }
 }

@@ -78,16 +78,17 @@ public sealed class ArgumentBuilder
         result.RemoveAll(IsMemoryArgument);
         result.Add($"-Xmx{context.MaxMemoryMb}M");
 
+        // 用户的附加 JVM 参数放在默认 GC / 编码参数之前，确保用户指定 GC（如 -XX:+UseG1GC）时不会与默认 ZGC 冲突
+        if (!string.IsNullOrWhiteSpace(context.Settings.ExtraJvmArguments))
+        {
+            result.AddRange(SplitArguments(context.Settings.ExtraJvmArguments));
+        }
+
         AddGcArguments(result, context.JavaMajorVersion);
         AddEncodingArguments(result, context.JavaMajorVersion);
 
         // log4j 漏洞防御，与 PCL 一致
         result.Add("-Dlog4j2.formatMsgNoLookups=true");
-
-        if (!string.IsNullOrWhiteSpace(context.Settings.ExtraJvmArguments))
-        {
-            result.AddRange(SplitArguments(context.Settings.ExtraJvmArguments));
-        }
 
         // log4j 配置必须排在版本参数之后，否则会被覆盖
         if (!string.IsNullOrEmpty(context.LogConfigPath) && File.Exists(context.LogConfigPath))
@@ -95,12 +96,12 @@ public sealed class ArgumentBuilder
             result.Add($"-Dlog4j.configurationFile={context.LogConfigPath}");
         }
 
-        result.Add(context.Version.Detail.MainClass
-                   ?? throw new InvalidOperationException($"版本 {context.Version.Id} 缺少 MainClass。"));
-
         // 重复的 -cp / -Djava.library.path 会让 JVM 取最后一个，
-        // 内容相同则去重，内容不同保留后者（与 PCL 的 JVM 参数策略一致）
-        return Deduplicate(result, isJvm: true);
+        // 内容相同则去重，内容不同保留后者；在追加 MainClass 之前去重，避免 MainClass 被误配成前一个 flag 的值
+        var deduped = Deduplicate(result, isJvm: true);
+        deduped.Add(context.Version.Detail.MainClass
+                    ?? throw new InvalidOperationException($"版本 {context.Version.Id} 缺少 MainClass。"));
+        return deduped;
     }
 
     private static bool IsMemoryArgument(string argument) =>
@@ -207,27 +208,39 @@ public sealed class ArgumentBuilder
             i += 2;
 
             var duplicate = false;
-            for (var j = 0; j + 1 < result.Count; j++)
+            var j = 0;
+            while (j < result.Count)
             {
-                if (result[j] != key)
+                var existingKey = result[j];
+                var existingIsPair = IsKey(existingKey)
+                                     && j + 1 < result.Count
+                                     && (!IsKey(result[j + 1]) || IsNegativeNumber(result[j + 1]));
+
+                if (!existingIsPair)
                 {
+                    j++;
                     continue;
                 }
 
-                if (!isJvm && key != "--tweakClass")
+                if (existingKey == key)
                 {
-                    // 游戏参数：后出现的值覆盖先出现的
-                    result[j + 1] = value;
-                    duplicate = true;
-                    break;
+                    if (!isJvm && key != "--tweakClass")
+                    {
+                        // 游戏参数：后出现的值覆盖先出现的
+                        result[j + 1] = value;
+                        duplicate = true;
+                        break;
+                    }
+
+                    // JVM 参数只在键和值都相同时去重；同名不同值保留两条，交给 JVM 取后者
+                    if (result[j + 1] == value)
+                    {
+                        duplicate = true;
+                        break;
+                    }
                 }
 
-                // JVM 参数只在键和值都相同时去重；同名不同值保留两条，交给 JVM 取后者
-                if (result[j + 1] == value)
-                {
-                    duplicate = true;
-                    break;
-                }
+                j += 2;
             }
 
             if (!duplicate)
@@ -242,9 +255,11 @@ public sealed class ArgumentBuilder
 
     private static bool IsKey(string argument) => argument.StartsWith('-');
 
-    /// <summary><c>-50</c> 这类是参数值（如 <c>-xPos -50</c>），不是新的键。</summary>
+    /// <summary><c>-50</c> / <c>-0.5</c> 这类是参数值（如 <c>-xPos -50</c>），不是新的键。</summary>
     private static bool IsNegativeNumber(string argument) =>
-        argument.Length > 1 && argument[1..].All(char.IsDigit);
+        argument.Length > 1
+        && argument[0] == '-'
+        && double.TryParse(argument, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _);
 
     /// <summary>构建游戏参数（即 MainClass 之后的参数）。</summary>
     public IReadOnlyList<string> BuildGameArguments(LaunchContext context)

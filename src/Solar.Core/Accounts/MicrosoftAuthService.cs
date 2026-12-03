@@ -54,10 +54,8 @@ public sealed class MicrosoftAuthService(
     AuthOptions options,
     ILogger<MicrosoftAuthService> logger) : IMicrosoftAuthService
 {
-    private const string AccountFileName = "msa-accounts.json";
-
-    private JELoginHandler? _handler;
-    private IPublicClientApplication? _msalApp;
+    private volatile JELoginHandler? _handler;
+    private volatile IPublicClientApplication? _msalApp;
     private readonly SemaphoreSlim _initGate = new(1, 1);
 
     public async Task<GameAccount> SignInAsync(
@@ -81,23 +79,24 @@ public sealed class MicrosoftAuthService(
         try
         {
             var session = await authenticator.ExecuteForLauncherAsync().ConfigureAwait(false);
+            var id = NormalizeId(session.UUID);
+            var cmlAccount = FindCmlAccount(handler, id, stored: null);
 
             var account = new GameAccount
             {
-                Id = NormalizeId(session.UUID),
+                Id = id,
                 Type = AccountType.Microsoft,
                 Username = session.Username ?? "未知玩家",
                 Uuid = FormatUuid(session.UUID),
                 Xuid = session.Xuid,
-                MicrosoftAccount = TryGetMicrosoftAccount(handler),
+                MicrosoftAccount = await TryResolveMsalUsernameAsync(msalApp, cmlAccount).ConfigureAwait(false),
                 AddedAt = DateTimeOffset.Now,
                 LastUsedAt = DateTimeOffset.Now,
                 LastAuthenticatedAt = DateTimeOffset.Now,
             };
 
             await store.SaveAsync(account, ct).ConfigureAwait(false);
-            store.ActiveAccountId = account.Id;
-            await store.LoadAsync(ct).ConfigureAwait(false);
+            await store.SetActiveAsync(account.Id, ct).ConfigureAwait(false);
 
             logger.LogInformation("微软账户登录成功: {Username}", account.Username);
             return account;
@@ -153,9 +152,9 @@ public sealed class MicrosoftAuthService(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             var translated = Translate(ex);
-            if (translated.Kind == AccountErrorKind.Unknown)
+            // 仅把非网络类的未知静默刷新异常归为令牌过期；临时断网/超时不应强迫重新登录
+            if (translated.Kind == AccountErrorKind.Unknown && !IsNetworkException(ex))
             {
-                // 静默刷新失败最常见的根因是刷新令牌过期，需要用户重新登录
                 throw new AccountException(
                     AccountErrorKind.RequiresInteractiveLogin,
                     "登录状态已过期，请重新登录。",
@@ -172,8 +171,19 @@ public sealed class MicrosoftAuthService(
 
         var stored = await store.GetAsync(accountId, ct).ConfigureAwait(false);
         var account = FindCmlAccount(handler, accountId, stored);
+
+        // 先取出 MSAL HomeAccountId：handler.Signout 会清空 SessionStorage，之后就读不到了
+        string? homeAccountId = null;
         if (account is not null)
         {
+            try
+            {
+                homeAccountId = MsalHomeAccountIdSource.Default.Get(account.SessionStorage);
+            }
+            catch
+            {
+            }
+
             try
             {
                 await handler.Signout(account, ct).ConfigureAwait(false);
@@ -186,6 +196,41 @@ public sealed class MicrosoftAuthService(
         }
 
         await store.DeleteAsync(accountId, ct).ConfigureAwait(false);
+
+        // 同步清理 MSAL 令牌缓存，确保 OAuth Refresh Token 真正从 msal-cache.bin 移除
+        try
+        {
+            var removed = false;
+            if (!string.IsNullOrEmpty(homeAccountId))
+            {
+                var exact = await msalApp.GetAccountAsync(homeAccountId).ConfigureAwait(false);
+                if (exact is not null)
+                {
+                    await msalApp.RemoveAsync(exact).ConfigureAwait(false);
+                    removed = true;
+                }
+            }
+
+            var remaining = await store.GetAllAsync(ct).ConfigureAwait(false);
+            if (!removed || remaining.Count == 0)
+            {
+                var msalAccounts = await msalApp.GetAccountsAsync().ConfigureAwait(false);
+                foreach (var msalAccount in msalAccounts)
+                {
+                    if (remaining.Count == 0
+                        || (!string.IsNullOrEmpty(stored?.MicrosoftAccount)
+                            && string.Equals(msalAccount.Username, stored.MicrosoftAccount, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        await msalApp.RemoveAsync(msalAccount).ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "清理 MSAL 缓存失败: {AccountId}", accountId);
+        }
+
         logger.LogInformation("已移除账户: {AccountId}", accountId);
     }
 
@@ -208,27 +253,74 @@ public sealed class MicrosoftAuthService(
 
             Directory.CreateDirectory(paths.Data);
 
-            _handler = new JELoginHandlerBuilder()
+            // 使用 DPAPI 加密存储替代明文 JsonFileStorage，同时向后兼容读取旧版明文 msa-accounts.json
+            var accountManager = new JsonXboxGameAccountManager(
+                new ProtectedJsonStorage(paths.MsaAccountsFile, logger),
+                JEGameAccount.FromSessionStorage,
+                JsonXboxGameAccountManager.DefaultSerializerOption);
+
+            var handler = new JELoginHandlerBuilder()
                 .WithLogger(logger)
-                .WithAccountManager(Path.Combine(paths.Data, AccountFileName))
+                .WithAccountManager(accountManager)
                 .Build();
 
             // JsonXboxGameAccountManager 要等到第一次 GetAccounts() 才读盘，
             // 而读盘会先清空内存里的账户列表。登录时先 NewAccount() 再保存，
             // 保存过程中触发的这次读盘会把刚建的账户冲掉，msa-accounts.json 只剩 {}，
             // 于是登录“成功”但下次启动找不到账户。先主动加载一次，进入已加载状态。
-            _handler.AccountManager.GetAccounts();
+            handler.AccountManager.GetAccounts();
 
-            _msalApp = await MsalClientHelper
-                .BuildApplicationWithCache(clientId)
+            // 将 MSAL 令牌缓存收口到 paths.Data\msal-cache.bin，测试模式实例不再污染宿主机；
+            // 正式运行时自动迁移旧的 %LOCALAPPDATA%\cmllib_msal_cache.txt，老用户无需重登。
+            TryMigrateLegacyMsalCache();
+            var cacheSettings = new MsalCacheSettings
+            {
+                CacheDir = paths.Data,
+                CacheFileName = Path.GetFileName(paths.MsalCacheFile),
+            };
+
+            var msalApp = await MsalClientHelper
+                .BuildApplicationWithCache(clientId, cacheSettings)
                 .ConfigureAwait(false);
 
+            _handler = handler;
+            _msalApp = msalApp;
             _builtForClientId = clientId;
-            return (_handler, _msalApp);
+            return (handler, msalApp);
         }
         finally
         {
             _initGate.Release();
+        }
+    }
+
+    private void TryMigrateLegacyMsalCache()
+    {
+        if (paths.IsTestMode || File.Exists(paths.MsalCacheFile))
+        {
+            return;
+        }
+
+        try
+        {
+            var legacyDefaults = new MsalCacheSettings();
+            if (string.IsNullOrEmpty(legacyDefaults.CacheDir) || string.IsNullOrEmpty(legacyDefaults.CacheFileName))
+            {
+                return;
+            }
+
+            var legacyPath = Path.Combine(legacyDefaults.CacheDir, legacyDefaults.CacheFileName);
+            if (!File.Exists(legacyPath))
+            {
+                return;
+            }
+
+            File.Copy(legacyPath, paths.MsalCacheFile, overwrite: false);
+            logger.LogInformation("已从旧位置平滑迁移 MSAL 令牌缓存到 {Target}", paths.MsalCacheFile);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogDebug(ex, "迁移旧 MSAL 令牌缓存失败，将按新缓存初始化");
         }
     }
 
@@ -241,7 +333,20 @@ public sealed class MicrosoftAuthService(
     /// <summary>
     /// 客户端 ID 变了要重建 MSAL 应用，否则缓存的令牌属于旧应用，静默刷新会失败。
     /// </summary>
-    private string? _builtForClientId;
+    private volatile string? _builtForClientId;
+
+    private static bool IsNetworkException(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is HttpRequestException or TaskCanceledException or TimeoutException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private void EnsureConfigured()
     {
@@ -290,12 +395,27 @@ public sealed class MicrosoftAuthService(
         return null;
     }
 
-    private static string? TryGetMicrosoftAccount(JELoginHandler handler)
+    private static async Task<string?> TryResolveMsalUsernameAsync(
+        IPublicClientApplication msalApp,
+        IXboxGameAccount? cmlAccount)
     {
         try
         {
-            var account = handler.AccountManager.GetDefaultAccount();
-            return account?.Identifier;
+            if (cmlAccount is not null)
+            {
+                var homeAccountId = MsalHomeAccountIdSource.Default.Get(cmlAccount.SessionStorage);
+                if (!string.IsNullOrEmpty(homeAccountId))
+                {
+                    var msalAccount = await msalApp.GetAccountAsync(homeAccountId).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(msalAccount?.Username))
+                    {
+                        return msalAccount.Username;
+                    }
+                }
+            }
+
+            var accounts = await msalApp.GetAccountsAsync().ConfigureAwait(false);
+            return accounts.FirstOrDefault()?.Username;
         }
         catch
         {

@@ -33,13 +33,21 @@ public static class JsonFile
             Directory.CreateDirectory(directory);
         }
 
-        var temp = path + ".tmp";
-        await using (var stream = File.Create(temp))
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
         {
-            await JsonSerializer.SerializeAsync(stream, value, options ?? SolarJson.Options, ct).ConfigureAwait(false);
-        }
+            await using (var stream = File.Create(temp))
+            {
+                await JsonSerializer.SerializeAsync(stream, value, options ?? SolarJson.Options, ct).ConfigureAwait(false);
+            }
 
-        File.Move(temp, path, overwrite: true);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteTemp(temp);
+            throw;
+        }
     }
 
     /// <summary>
@@ -58,8 +66,33 @@ public static class JsonFile
             Directory.CreateDirectory(directory);
         }
 
-        var temp = path + ".tmp";
-        await File.WriteAllTextAsync(temp, content, ct).ConfigureAwait(false);
-        File.Move(temp, path, overwrite: true);
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temp, content, ct).ConfigureAwait(false);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteTemp(temp);
+            throw;
+        }
+    }
+
+    private static void TryDeleteTemp(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 }

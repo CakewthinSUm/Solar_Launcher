@@ -264,9 +264,33 @@ public sealed partial class OptiFineService(
         using var process = Process.Start(startInfo)
                             ?? throw new InvalidOperationException("无法启动 OptiFine 安装器。");
 
-        var stdout = await process.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
-        var stderr = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
-        await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        string stdout;
+        string stderr;
+        try
+        {
+            // 并发读取 stdout 与 stderr，防止任一管道写满导致子进程死锁
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+            var stderrTask = process.StandardError.ReadToEndAsync(ct);
+            await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+            stdout = stdoutTask.Result;
+            stderr = stderrTask.Result;
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
+
+            throw;
+        }
 
         if (process.ExitCode != 0)
         {

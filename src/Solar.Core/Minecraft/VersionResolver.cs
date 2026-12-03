@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Solar.Core.Json;
@@ -54,13 +56,20 @@ public sealed class VersionResolver(
     public async Task<ResolvedVersion> ResolveAsync(string versionId, CancellationToken ct = default)
     {
         var chain = new List<VersionDetail>();
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { versionId };
         var current = await LoadOrDownloadAsync(versionId, ct).ConfigureAwait(false);
         chain.Add(current);
 
         var guard = 0;
         while (!string.IsNullOrWhiteSpace(current.InheritsFrom) && guard++ < 16)
         {
-            current = await LoadOrDownloadAsync(current.InheritsFrom!, ct).ConfigureAwait(false);
+            var parentId = current.InheritsFrom!;
+            if (!visited.Add(parentId))
+            {
+                throw new InvalidOperationException($"版本继承链存在循环引用：{parentId}。");
+            }
+
+            current = await LoadOrDownloadAsync(parentId, ct).ConfigureAwait(false);
             chain.Add(current);
         }
 
@@ -84,6 +93,7 @@ public sealed class VersionResolver(
             AssetIndex = FirstNonNull(chain, v => v.AssetIndex),
             ComplianceLevel = FirstNonNull(chain, v => v.ComplianceLevel),
             JavaVersion = FirstNonNull(chain, v => v.JavaVersion),
+            Logging = FirstNonNull(chain, v => v.Logging),
             ReleaseTime = FirstNonNull(chain, v => v.ReleaseTime),
             Time = FirstNonNull(chain, v => v.Time),
         };
@@ -187,10 +197,17 @@ public sealed class VersionResolver(
         var existing = locator.FindVersionJson(versionId);
         if (existing is not null)
         {
-            var cached = await JsonFile.ReadAsync<VersionDetail>(existing, ct).ConfigureAwait(false);
-            if (cached is not null)
+            try
             {
-                return cached;
+                var cached = await JsonFile.ReadAsync<VersionDetail>(existing, ct).ConfigureAwait(false);
+                if (cached is not null)
+                {
+                    return cached;
+                }
+            }
+            catch (Exception ex) when (ex is JsonException or IOException)
+            {
+                logger.LogWarning(ex, "本地版本 JSON 损坏，尝试重新下载: {Path}", existing);
             }
         }
 
@@ -206,7 +223,18 @@ public sealed class VersionResolver(
     public async Task<VersionDetail> DownloadVersionJsonAsync(VersionSummary summary, CancellationToken ct = default)
     {
         logger.LogInformation("下载版本 JSON: {Id}", summary.Id);
-        var json = await http.GetStringAsync(summary.Url, ct).ConfigureAwait(false);
+        var bytes = await http.GetByteArrayAsync(summary.Url, ct).ConfigureAwait(false);
+
+        if (!string.IsNullOrWhiteSpace(summary.Sha1))
+        {
+            var actualSha1 = Convert.ToHexString(SHA1.HashData(bytes)).ToLowerInvariant();
+            if (!actualSha1.Equals(summary.Sha1, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"版本 {summary.Id} 的 JSON 校验失败（SHA1 不匹配）。");
+            }
+        }
+
+        var json = Encoding.UTF8.GetString(bytes);
         var detail = JsonSerializer.Deserialize<VersionDetail>(json, SolarJson.Options)
                      ?? throw new InvalidOperationException($"版本 {summary.Id} 的 JSON 无效。");
 

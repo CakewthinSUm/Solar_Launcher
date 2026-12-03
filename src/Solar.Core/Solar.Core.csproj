@@ -20,6 +20,7 @@
     <PackageReference Include="CmlLib.Core.Auth.Microsoft" />
     <PackageReference Include="XboxAuthNet.Game.Msal" />
     <PackageReference Include="Microsoft.Identity.Client" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
   </ItemGroup>
 
 </Project>

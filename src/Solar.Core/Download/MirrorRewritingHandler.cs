@@ -31,7 +31,7 @@ public sealed class MirrorRewritingHandler(Uri? mirrorBase) : DelegatingHandler
 
         if (!request.Headers.UserAgent.Any())
         {
-            request.Headers.UserAgent.ParseAdd("SolarLauncher/0.1");
+            request.Headers.UserAgent.ParseAdd("SolarLauncher/0.2");
         }
 
         return base.SendAsync(request, ct);
@@ -45,18 +45,19 @@ public sealed class MirrorRewritingHandler(Uri? mirrorBase) : DelegatingHandler
             return uri;
         }
 
-        var path = uri.AbsolutePath;
+        var path = uri.AbsolutePath.TrimStart('/');
+        var baseText = MirrorBase.AbsoluteUri.TrimEnd('/');
 
         if (uri.Host.Equals(LibrariesHost, StringComparison.OrdinalIgnoreCase))
         {
-            // libraries.minecraft.net/a/b/c.jar → <mirror>/maven/a/b/c.jar
-            return new Uri(MirrorBase, "/maven" + path);
+            // libraries.minecraft.net/a/b/c.jar → <mirror>/maven/a/b/c.jar（保留镜像根路径前缀）
+            return new Uri($"{baseText}/maven/{path}");
         }
 
         if (uri.Host.Equals(ResourcesHost, StringComparison.OrdinalIgnoreCase))
         {
             // resources.download.minecraft.net/ab/hash → <mirror>/assets/ab/hash
-            return new Uri(MirrorBase, "/assets" + path);
+            return new Uri($"{baseText}/assets/{path}");
         }
 
         return uri;

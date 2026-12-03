@@ -6,6 +6,7 @@ using Solar.Core.Loaders;
 using Solar.Core.Minecraft;
 using Solar.Core.Mods;
 using Solar.Core.Paths;
+using Solar.Core.Settings;
 
 namespace Solar.Core.Versions;
 
@@ -62,7 +63,8 @@ public sealed class VersionCreationService(
     IModInstaller modInstaller,
     IJavaDetector javaDetector,
     HttpClient http,
-    ILogger<VersionCreationService> logger) : IVersionCreationService
+    ILogger<VersionCreationService> logger,
+    ISettingsService? settings = null) : IVersionCreationService
 {
     public async Task<GameVersion> CreateAsync(
         VersionCreateRequest request,
@@ -174,7 +176,16 @@ public sealed class VersionCreationService(
         // 主加载器：安装器自己会先补齐原版
         if (components.Loader != ModLoader.Vanilla)
         {
-            var javaPath = await SelectJavaAsync(null, ct).ConfigureAwait(false);
+            var requiredJava = JavaRequirements.For(
+                new GameVersion
+                {
+                    Id = minecraftVersion,
+                    MinecraftVersion = minecraftVersion,
+                    Loader = components.Loader,
+                    LoaderVersion = components.LoaderVersion,
+                },
+                new ResolvedVersion { Detail = new Models.VersionDetail { Id = minecraftVersion }, Chain = [] });
+            var javaPath = await SelectJavaAsync(requiredJava, ct).ConfigureAwait(false);
 
             var loaderId = await loaderInstaller.InstallAsync(
                 components.Loader,
@@ -182,11 +193,50 @@ public sealed class VersionCreationService(
                 components.LoaderVersion
                     ?? throw new InvalidOperationException("没有指定加载器版本。"),
                 javaPath,
-                WrapLoaderProgress(progress),
+                WrapLoaderProgress(progress, VersionCreateStage.InstallingLoader),
                 ct,
                 targetVersionId: customName).ConfigureAwait(false);
 
             return (loaderId, false);
+        }
+
+        // 自定义名称的纯原版：若规范 id 文件夹已存在，不能下载后 Rename（那会把用户已有的原版存档与设置搬走）；
+        // 直接把原版 JSON 落到目标自定义文件夹并下载依赖。
+        if (customName is not null
+            && components.OptiFine is null
+            && components.LiteLoader is null
+            && !string.Equals(customName, minecraftVersion, StringComparison.OrdinalIgnoreCase)
+            && Directory.Exists(paths.GetVersionDirectory(minecraftVersion)))
+        {
+            progress?.Report(new VersionCreateProgress(VersionCreateStage.DownloadingGame, "正在准备原版文件…"));
+            var vanilla = await resolver.ResolveAsync(minecraftVersion, ct).ConfigureAwait(false);
+
+            var sourceJson = paths.GetVersionJsonPath(minecraftVersion);
+            var targetDir = paths.GetVersionDirectory(customName);
+            Directory.CreateDirectory(targetDir);
+            var targetJson = paths.GetVersionJsonPath(customName);
+
+            if (File.Exists(sourceJson))
+            {
+                var raw = await File.ReadAllTextAsync(sourceJson, ct).ConfigureAwait(false);
+                var updated = RewriteJsonId(raw, customName);
+                await Json.JsonFile.WriteRawAsync(targetJson, updated, ct).ConfigureAwait(false);
+            }
+
+            var sourceJar = paths.GetVersionJarPath(minecraftVersion);
+            var targetJar = paths.GetVersionJarPath(customName);
+            if (File.Exists(sourceJar) && !File.Exists(targetJar))
+            {
+                File.Copy(sourceJar, targetJar, overwrite: false);
+            }
+
+            var customResolved = await resolver.ResolveAsync(customName, ct).ConfigureAwait(false);
+            await downloader
+                .DownloadAsync(Scratch(customName, minecraftVersion), customResolved,
+                    WrapDownloadProgress(progress, VersionCreateStage.DownloadingGame), ct)
+                .ConfigureAwait(false);
+
+            return (customName, true);
         }
 
         // 自定义文件夹名要在下载之后重命名，OptiFine 的安装器也需要磁盘上的原版 jar：
@@ -198,7 +248,7 @@ public sealed class VersionCreationService(
             var vanilla = await resolver.ResolveAsync(minecraftVersion, ct).ConfigureAwait(false);
             await downloader
                 .DownloadAsync(Scratch(minecraftVersion, minecraftVersion), vanilla,
-                    WrapDownloadProgress(progress), ct)
+                    WrapDownloadProgress(progress, VersionCreateStage.DownloadingGame), ct)
                 .ConfigureAwait(false);
         }
 
@@ -209,6 +259,23 @@ public sealed class VersionCreationService(
         return addonId is not null
             ? (addonId, false)
             : (minecraftVersion, needsVanillaFiles);
+    }
+
+    private static string RewriteJsonId(string rawJson, string newId)
+    {
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(rawJson) is System.Text.Json.Nodes.JsonObject obj)
+            {
+                obj["id"] = newId;
+                return obj.ToJsonString(Json.SolarJson.MinecraftNative);
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+        }
+
+        return rawJson;
     }
 
     /// <summary>没有主加载器时安装 OptiFine / LiteLoader profile；都没有时返回 null。</summary>
@@ -223,7 +290,15 @@ public sealed class VersionCreationService(
             progress?.Report(new VersionCreateProgress(
                 VersionCreateStage.InstallingAddons, $"正在安装 OptiFine {optifine.DisplayVersion}…"));
 
-            var javaPath = await SelectJavaAsync(null, ct).ConfigureAwait(false);
+            var requiredJava = JavaRequirements.For(
+                new GameVersion
+                {
+                    Id = minecraftVersion,
+                    MinecraftVersion = minecraftVersion,
+                    OptiFineVersion = optifine.Version,
+                },
+                new ResolvedVersion { Detail = new Models.VersionDetail { Id = minecraftVersion }, Chain = [] });
+            var javaPath = await SelectJavaAsync(requiredJava, ct).ConfigureAwait(false);
             var locator = new GameFileLocator(paths);
             var vanillaJar = locator.FindVersionJar(minecraftVersion)
                              ?? throw new InvalidOperationException("原版客户端 jar 尚未就绪，无法安装 OptiFine。");
@@ -236,7 +311,7 @@ public sealed class VersionCreationService(
                 vanillaJar,
                 vanillaJson,
                 javaPath,
-                WrapLoaderProgress(progress),
+                WrapLoaderProgress(progress, VersionCreateStage.InstallingAddons),
                 ct).ConfigureAwait(false);
         }
 
@@ -246,7 +321,7 @@ public sealed class VersionCreationService(
                 VersionCreateStage.InstallingAddons, "正在安装 LiteLoader…"));
 
             return await liteLoaderInstaller.InstallAsync(
-                liteLoader, minecraftVersion, WrapLoaderProgress(progress), ct).ConfigureAwait(false);
+                liteLoader, minecraftVersion, WrapLoaderProgress(progress, VersionCreateStage.InstallingAddons), ct).ConfigureAwait(false);
         }
 
         return null;
@@ -290,21 +365,21 @@ public sealed class VersionCreationService(
                     ModProjectType.Mod,
                     plan,
                     overwrite: false,
-                    progress: WrapDownloadProgress(progress),
+                    progress: WrapDownloadProgress(progress, VersionCreateStage.InstallingMods),
                     ct: ct)
                 .ConfigureAwait(false);
 
             version.CompanionMods.AddRange(result.Files);
         }
 
-        // OptiFine 作为 Mod 时只有 BMCLAPI 一个来源，且没有可校验的哈希，单独下载
+        // OptiFine 作为 Mod 时只有 BMCLAPI 一个来源，且没有可校验的哈希，单独走原子 .part 下载
         if (components.OptiFine is { } optifine && components.OptiFineAsMod)
         {
             var directory = Path.Combine(
                 paths.ResolveGameDirectory(version.Id, version.VersionIsolation), "mods");
             Directory.CreateDirectory(directory);
 
-            var target = Path.Combine(directory, optifine.FileName);
+            var target = ModInstaller.ResolveSafeFilePath(directory, optifine.FileName);
             if (!File.Exists(target))
             {
                 progress?.Report(new VersionCreateProgress(
@@ -350,8 +425,14 @@ public sealed class VersionCreationService(
             AlreadyInstalled: false,
             IsAvailable: true);
 
-    private async Task<string> SelectJavaAsync(int? requiredMajor, CancellationToken ct)
+    private async Task<string> SelectJavaAsync(JavaRequirement? requirement, CancellationToken ct)
     {
+        var configured = settings?.Current.JavaPath;
+        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
+        {
+            return configured;
+        }
+
         var runtimes = await javaDetector.DetectAsync(ct).ConfigureAwait(false);
         if (runtimes.Count == 0)
         {
@@ -359,37 +440,66 @@ public sealed class VersionCreationService(
                 "没有找到可用的 Java。请先安装 Java，或在设置中手动指定 java.exe 路径。");
         }
 
-        // 安装器都是现代工具，版本未解析时用最新的那个
-        return requiredMajor is { } major
-            ? (javaDetector.Select(runtimes, new Java.JavaRequirement(major)) ?? runtimes[0]).Path
+        return requirement is not null
+            ? (javaDetector.Select(runtimes, requirement) ?? runtimes[0]).Path
             : runtimes[0].Path;
     }
 
     private async Task DownloadFileAsync(string url, string targetPath, CancellationToken ct)
     {
-        using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
-            .ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        var temp = $"{targetPath}.{Guid.NewGuid():N}.part";
+        try
+        {
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
 
-        await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await using var target = File.Create(targetPath);
-        await source.CopyToAsync(target, ct).ConfigureAwait(false);
+            await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var target = File.Create(temp))
+            {
+                await source.CopyToAsync(target, ct).ConfigureAwait(false);
+            }
+
+            File.Move(temp, targetPath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch (IOException)
+            {
+            }
+
+            throw;
+        }
     }
 
     private static IProgress<LoaderInstallProgress>? WrapLoaderProgress(
-        IProgress<VersionCreateProgress>? progress) =>
+        IProgress<VersionCreateProgress>? progress,
+        VersionCreateStage stage) =>
         progress is null
             ? null
-            : new Progress<LoaderInstallProgress>(p => progress.Report(new VersionCreateProgress(
-                VersionCreateStage.InstallingLoader,
+            : new DirectProgress<LoaderInstallProgress>(p => progress.Report(new VersionCreateProgress(
+                stage,
                 p.Total > 0 ? $"{p.Stage} ({p.Current}/{p.Total})" : p.Stage)));
 
     private static IProgress<DownloadProgress>? WrapDownloadProgress(
-        IProgress<VersionCreateProgress>? progress) =>
+        IProgress<VersionCreateProgress>? progress,
+        VersionCreateStage stage = VersionCreateStage.DownloadingGame) =>
         progress is null
             ? null
-            : new Progress<DownloadProgress>(p => progress.Report(new VersionCreateProgress(
-                VersionCreateStage.DownloadingGame,
+            : new DirectProgress<DownloadProgress>(p => progress.Report(new VersionCreateProgress(
+                stage,
                 string.IsNullOrEmpty(p.CurrentFile) ? "正在下载依赖…" : p.CurrentFile,
                 p.TotalBytes > 0 ? p.Ratio : 0)));
+
+    private sealed class DirectProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
 }

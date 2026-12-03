@@ -58,8 +58,9 @@ public static class JavaRequirements
             }
         }
 
-        // Mojang 在版本 JSON 里明确要求的最低版本（26.x 是 25）
-        if (version.Detail.JavaVersion?.MajorVersion is { } required && required >= 22)
+        // Mojang 在版本 JSON 里明确要求的最低版本：
+        // 1) 26.x 等新世代版本（>= 22）；2) 快照版本（如 24w14a，ParseMinecraftVersion 为 null）
+        if (version.Detail.JavaVersion?.MajorVersion is { } required && (required >= 22 || mc is null))
         {
             min = Math.Max(min, required);
         }

@@ -42,6 +42,12 @@ public sealed partial class LaunchDock : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (_subscribed is null && ViewModel is { } vm)
+        {
+            _subscribed = vm;
+            _subscribed.PropertyChanged += OnViewModelPropertyChanged;
+        }
+
         if (ViewModel?.IsLaunchCardOpen == true)
         {
             ApplyOpenState();
@@ -56,6 +62,12 @@ public sealed partial class LaunchDock : UserControl
     {
         _isLoaded = false;
         StopMorph();
+
+        if (_subscribed is { } vm)
+        {
+            vm.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribed = null;
+        }
     }
 
     private static void OnViewModelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

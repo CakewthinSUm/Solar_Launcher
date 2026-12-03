@@ -1,12 +1,10 @@
-# 发布便携版构建：自包含 Windows App SDK、按架构产出可解压即用的目录，并打成 zip。
+﻿# 发布便携版构建：自包含 Windows App SDK、按架构产出可解压即用的目录，并打成 zip。
 # 单文件模式额外产出一个自包含 exe（首次运行解压到 %TEMP%）。
 # 用法:
-#   pwsh -File scripts\release.ps1
-#   pwsh -File scripts\release.ps1 -Runtime win-arm64
-#   pwsh -File scripts\release.ps1 -Version 0.1.1-beta -NoZip
-#   pwsh -File scripts\release.ps1 -SingleFile -Runtime win-x64,win-arm64
+#   pwsh -File scripts\release.ps1 -SingleFile -Runtime win-x64,win-arm64 -Version 0.2.1-beta
+#   pwsh -File scripts\release.ps1 -SingleFile -Runtime win-x64 -Version 0.0.0
 param(
-    [string]$Version = "0.1.1-beta",
+    [string]$Version = "",
     [string[]]$Runtime = @("win-x64"),
     [string]$Configuration = "Release",
     [switch]$NoZip,
@@ -17,8 +15,21 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $outRoot = Join-Path $root "publish"
 
+# 兼容 pwsh -File ... -Runtime win-x64,win-arm64（-File 会把逗号参数当成单个字符串）
+$Runtime = @($Runtime | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+# 未显式传 -Version 时，从 Directory.Build.props 读取 <Version>
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [xml]$props = Get-Content (Join-Path $root "Directory.Build.props") -Raw
+    $Version = $props.Project.PropertyGroup.Version | Select-Object -First 1
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        throw "无法从 Directory.Build.props 读取默认版本号，请通过 -Version 显式指定。"
+    }
+}
+
 # MSBuild/NuGet 只接受数字开头的版本号；dev 这类标签只用于产物命名
-$publishVersion = if ($Version -match '^\d+(\.\d+){1,3}') { $Version } else { "0.0.0-$Version" }
+$publishVersion = if ($Version -match '^\d+(\.\d+){1,3}(-[0-9A-Za-z.-]+)?$') { $Version } else { "0.0.0-$Version" }
+$assemblyVersion = if ($Version -match '^(\d+\.\d+\.\d+)') { "$($Matches[1]).0" } else { "0.0.0.0" }
 
 foreach ($rid in $Runtime) {
     if ($SingleFile) {
@@ -41,6 +52,8 @@ foreach ($rid in $Runtime) {
             -p:DisableTransitiveFrameworkReferences=true `
             -p:SingleFileAssemblyName=$assetName `
             -p:Version=$publishVersion `
+            -p:AssemblyVersion=$assemblyVersion `
+            -p:FileVersion=$assemblyVersion `
             -p:InformationalVersion=$Version `
             -o $out `
             --nologo
@@ -74,6 +87,8 @@ foreach ($rid in $Runtime) {
         -r $rid `
         --self-contained false `
         -p:Version=$publishVersion `
+        -p:AssemblyVersion=$assemblyVersion `
+        -p:FileVersion=$assemblyVersion `
         -p:InformationalVersion=$Version `
         -o $out `
         --nologo

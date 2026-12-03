@@ -37,6 +37,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
@@ -84,7 +85,7 @@
                     VerticalAlignment="Bottom"
                     AutomationProperties.Name="筛选">
                     <Button.Flyout>
-                        <Flyout Placement="BottomEdgeAlignedLeft">
+                        <Flyout Placement="BottomEdgeAlignedRight">
                             <StackPanel Width="260" Spacing="12">
                                 <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="版本类型" />
                                 <CheckBox Content="正式版" IsChecked="{x:Bind ViewModel.ShowReleases, Mode=TwoWay}" />
@@ -127,12 +128,24 @@
                 </Button>
             </Grid>
 
+            <!-- InfoBar 独占一行，遵循 WinUI 3 规范不悬浮遮挡列表内容 -->
+            <InfoBar
+                Grid.Row="2"
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasErrorMessage, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                Severity="Error">
+                <InfoBar.ActionButton>
+                    <Button Command="{x:Bind ViewModel.LoadCommand}" Content="重试" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
             <!--
                 点一行进入创建版本页：装什么版本、带哪些组件都在那里选。
                 SelectionMode=None + IsItemClickEnabled 让整行可点，但不高亮选中态。
             -->
             <ListView
-                Grid.Row="2"
+                Grid.Row="3"
                 IsItemClickEnabled="True"
                 ItemClick="Version_Click"
                 ItemsSource="{x:Bind ViewModel.Versions, Mode=OneWay}"
@@ -165,6 +178,7 @@
                             <FontIcon
                                 Grid.Column="2"
                                 VerticalAlignment="Center"
+                                AutomationProperties.AccessibilityView="Raw"
                                 FontSize="12"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 Glyph="&#xE76C;" />
@@ -173,9 +187,23 @@
                 </ListView.ItemTemplate>
             </ListView>
 
+            <!-- 加载态：阻塞型首次拉取使用居中 ProgressRing -->
+            <StackPanel
+                Grid.Row="3"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="8"
+                Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                <ProgressRing IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
+                <TextBlock
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="正在获取版本列表…" />
+            </StackPanel>
+
             <!-- 空状态：叠在列表上但不吃点击，滚动和行点击都不受影响 -->
             <TextBlock
-                Grid.Row="2"
+                Grid.Row="3"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 IsHitTestVisible="False"
@@ -183,14 +211,6 @@
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 Text="{x:Bind ViewModel.EmptyStateText, Mode=OneWay}"
                 Visibility="{x:Bind ViewModel.HasNoResults, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-
-            <InfoBar
-                Grid.Row="2"
-                VerticalAlignment="Top"
-                IsClosable="False"
-                IsOpen="{x:Bind ViewModel.HasErrorMessage, Mode=OneWay}"
-                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                Severity="Error" />
         </Grid>
 
     </Grid>

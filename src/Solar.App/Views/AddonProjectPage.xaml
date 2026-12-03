@@ -233,12 +233,18 @@
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="vm:ModVersionItemViewModel">
                             <StackPanel Padding="0,6" Spacing="2">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock
+                                        Grid.Column="0"
                                         Style="{StaticResource BodyStrongTextBlockStyle}"
                                         Text="{x:Bind DisplayName}"
                                         TextTrimming="CharacterEllipsis" />
                                     <Border
+                                        Grid.Column="1"
                                         Padding="6,0"
                                         VerticalAlignment="Center"
                                         Background="{ThemeResource ControlFillColorSecondaryBrush}"
@@ -246,27 +252,26 @@
                                         Visibility="{x:Bind IsPrerelease, Converter={StaticResource VisibleWhenTrue}}">
                                         <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReleaseLabel}" />
                                     </Border>
-                                </StackPanel>
+                                </Grid>
                                 <TextBlock
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Text="{x:Bind Subtitle}"
                                     TextTrimming="CharacterEllipsis" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                        Text="{x:Bind SizeText}" />
-                                    <TextBlock
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                        Text="{x:Bind PublishedText}" />
-                                    <TextBlock
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                        Text="{x:Bind DependencyText}"
-                                        Visibility="{x:Bind HasDependencies, Converter={StaticResource VisibleWhenTrue}}" />
-                                </StackPanel>
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    TextTrimming="CharacterEllipsis">
+                                    <Run Text="{x:Bind SizeText}" />
+                                    <Run Text="  ·  " />
+                                    <Run Text="{x:Bind PublishedText}" />
+                                </TextBlock>
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    Text="{x:Bind DependencyText}"
+                                    TextTrimming="CharacterEllipsis"
+                                    Visibility="{x:Bind HasDependencies, Converter={StaticResource VisibleWhenTrue}}" />
                             </StackPanel>
                         </DataTemplate>
                     </ListView.ItemTemplate>

@@ -48,8 +48,15 @@ public sealed class ModCatalogService(
         }
 
         var merged = Deduplicate(succeeded.SelectMany(r => r.Page!.Items));
-        var items = merged
-            .OrderByDescending(p => p.Downloads)
+        var ordered = query.Sort switch
+        {
+            ModSort.Updated => merged.OrderByDescending(p => p.UpdatedAt),
+            ModSort.Newest => merged.OrderByDescending(p => p.UpdatedAt),
+            ModSort.Downloads => merged.OrderByDescending(p => p.Downloads),
+            // Relevance：保留各源原始相关性顺序，仅在下载量相近/合并后保持稳定；若两源并存则按下载量作兜底排序
+            _ => merged.OrderByDescending(p => p.Downloads),
+        };
+        var items = ordered
             .Take(take)
             .ToList();
 
@@ -147,14 +154,32 @@ public sealed class ModCatalogService(
                 continue;
             }
 
-            var candidates = await GetVersionsAsync(
-                    project.Source,
-                    dependency.ProjectId,
-                    new ModVersionQuery { GameVersion = gameVersion, Loader = loader },
-                    ct)
-                .ConfigureAwait(false);
+            IReadOnlyList<ModVersion> candidates;
+            try
+            {
+                candidates = await GetVersionsAsync(
+                        project.Source,
+                        dependency.ProjectId,
+                        new ModVersionQuery { GameVersion = gameVersion, Loader = loader },
+                        ct)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "查询前置模组 {ProjectId} 的版本列表失败", dependency.ProjectId);
+                items.Add(new ModInstallItem(
+                    dependencyProject,
+                    Version: null,
+                    ModDependencyKind.Required,
+                    AlreadyInstalled: false,
+                    IsAvailable: false));
+                continue;
+            }
 
-            var best = PickBestVersion(candidates);
+            var best = !string.IsNullOrEmpty(dependency.VersionId)
+                ? candidates.FirstOrDefault(v => string.Equals(v.Id, dependency.VersionId, StringComparison.OrdinalIgnoreCase))
+                  ?? PickBestVersion(candidates)
+                : PickBestVersion(candidates);
 
             items.Add(new ModInstallItem(
                 dependencyProject,

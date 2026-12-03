@@ -100,15 +100,17 @@ public sealed class ModCache(AppPaths paths, ILogger<ModCache> logger)
         }
     }
 
+    private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
+
     private async Task WriteAsync<T>(string path, T value, CancellationToken ct)
     {
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
             var directory = Path.GetDirectoryName(path)!;
             Directory.CreateDirectory(directory);
 
-            // 先写临时文件再替换，避免进程中断留下半截 JSON
-            var temp = path + ".tmp";
+            // 先写临时文件再替换，避免进程中断或并发写入留下半截 JSON
             await using (var stream = File.Create(temp))
             {
                 await JsonSerializer.SerializeAsync(stream, value, Json, ct).ConfigureAwait(false);
@@ -116,10 +118,32 @@ public sealed class ModCache(AppPaths paths, ILogger<ModCache> logger)
 
             File.Move(temp, path, overwrite: true);
         }
+        catch (OperationCanceledException)
+        {
+            TryDeleteTemp(temp);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            TryDeleteTemp(temp);
             // 缓存写不进去不影响功能，只是下次还要重新拉
             logger.LogDebug(ex, "写入 Mod 缓存失败: {Path}", path);
+        }
+    }
+
+    private static void TryDeleteTemp(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 
@@ -142,8 +166,7 @@ public sealed class ModCache(AppPaths paths, ILogger<ModCache> logger)
     /// </summary>
     private static string Sanitize(string value)
     {
-        var invalid = Path.GetInvalidFileNameChars();
-        var chars = value.Select(c => invalid.Contains(c) ? '_' : c).ToArray();
+        var chars = value.Select(c => Array.IndexOf(InvalidFileNameChars, c) >= 0 ? '_' : c).ToArray();
         return new string(chars);
     }
 }

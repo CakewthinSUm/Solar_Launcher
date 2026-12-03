@@ -12,6 +12,8 @@
     <Grid>
         <ScrollViewer>
             <StackPanel
+                MaxWidth="1064"
+                HorizontalAlignment="Stretch"
                 Padding="{StaticResource SolarPagePadding}"
                 Spacing="{StaticResource SolarSectionSpacing}">
 
@@ -103,47 +105,78 @@
                             x:Name="NoVersionWarning"
                             IsClosable="False"
                             Message="还没有可启动的版本，请先到「管理」创建一个"
-                            Severity="Warning" />
+                            Severity="Warning">
+                            <InfoBar.ActionButton>
+                                <Button Click="GoToManage_Click" Content="去创建" />
+                            </InfoBar.ActionButton>
+                        </InfoBar>
 
                         <InfoBar
                             IsClosable="False"
                             IsOpen="{x:Bind ViewModel.IsSignedIn, Mode=OneWay, Converter={StaticResource InvertBool}}"
                             Message="尚未登录微软账户，请先到「账户」页登录"
-                            Severity="Warning" />
+                            Severity="Warning">
+                            <InfoBar.ActionButton>
+                                <Button Click="GoToAccounts_Click" Content="去登录" />
+                            </InfoBar.ActionButton>
+                        </InfoBar>
                     </StackPanel>
                 </Border>
 
-                <!-- 信息卡片：两列等宽，窄窗口下由 NavigationView 自身收缩，卡片保持最小可读宽度 -->
-                <Grid ColumnSpacing="16">
+                <!-- 概览卡片：三列等宽（当前账户 · 游戏版本 · Java 运行时），每张卡片带 Fluent 图标锚点 -->
+                <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
                     <Border Grid.Column="0" Style="{StaticResource SolarCardStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Java 运行时" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon
+                                    FontSize="16"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Glyph="&#xE77B;" />
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="当前账户" />
+                            </StackPanel>
                             <TextBlock
-                                Style="{StaticResource BodyTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Text="{x:Bind ViewModel.JavaStatus, Mode=OneWay}"
-                                TextWrapping="Wrap" />
-                            <TextBlock
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}">
-                                <Run Text="版本数量 " />
-                                <Run Text="{x:Bind ViewModel.Versions.Count, Mode=OneWay}" />
-                            </TextBlock>
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                Text="{x:Bind ViewModel.AccountSummary, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Border>
 
                     <Border Grid.Column="1" Style="{StaticResource SolarCardStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="当前账户" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon
+                                    FontSize="16"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Glyph="&#xE7B8;" />
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="已装版本" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}">
+                                <Run Text="{x:Bind ViewModel.Versions.Count, Mode=OneWay}" />
+                                <Run FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text=" 个" />
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Style="{StaticResource SolarCardStyle}">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon
+                                    FontSize="16"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Glyph="&#xE943;" />
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Java 运行时" />
+                            </StackPanel>
                             <TextBlock
-                                Style="{StaticResource SubtitleTextBlockStyle}"
-                                Text="{x:Bind ViewModel.AccountSummary, Mode=OneWay}"
-                                TextTrimming="CharacterEllipsis" />
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="{x:Bind ViewModel.JavaStatus, Mode=OneWay}"
+                                TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -160,13 +193,14 @@
                     Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
                     Severity="Error" />
                 <InfoBar
+                    Closed="StatusInfoBar_Closed"
                     IsClosable="True"
                     IsOpen="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
                     Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
                     Severity="Success" />
 
-                <!-- 底部留白：高度 = 按钮高度 + 下边距，滚到底时内容不会被底部 Dock 遮挡 -->
-                <Border Height="72" />
+                <!-- 底部留白：展开 LaunchDock 后滚到底仍能看到卡片与提示 -->
+                <Border Height="120" />
             </StackPanel>
         </ScrollViewer>
 

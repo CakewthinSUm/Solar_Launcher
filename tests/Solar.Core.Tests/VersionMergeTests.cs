@@ -185,4 +185,27 @@ public class VersionMergeTests
         Assert.Equal("--username", merged.Arguments.Game[0].Value);
         Assert.Equal("--fml.child", merged.Arguments.Game[1].Value);
     }
+
+    [Fact]
+    public void MergePreservesLoggingConfiguration()
+    {
+        var parent = new VersionDetail
+        {
+            Id = "1.21.4",
+            Logging = new VersionLogging
+            {
+                Client = new LoggingClient
+                {
+                    Argument = "-Dlog4j.configurationFile=${path}",
+                    File = new DownloadArtifact { Id = "client-1.12.xml", Url = "https://example.com/log4j.xml" },
+                },
+            },
+        };
+
+        var child = new VersionDetail { Id = "fabric-1.21.4", InheritsFrom = "1.21.4" };
+        var merged = VersionResolver.Merge([child, parent]);
+
+        Assert.NotNull(merged.Logging?.Client?.File);
+        Assert.Equal("client-1.12.xml", merged.Logging.Client.File.Id);
+    }
 }

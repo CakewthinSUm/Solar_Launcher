@@ -172,7 +172,28 @@ public sealed partial class AccountsViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private void CancelSignIn() => _loginCts?.Cancel();
+    private void CopyDeviceCode()
+    {
+        if (!string.IsNullOrWhiteSpace(DeviceCode) && TryCopyToClipboard(DeviceCode))
+        {
+            StatusMessage = "已复制登录代码到剪贴板";
+        }
+    }
+
+    [RelayCommand]
+    private void OpenVerificationPage() => TryOpenVerificationPage(DeviceCodeUri);
+
+    [RelayCommand]
+    private void CancelSignIn()
+    {
+        try
+        {
+            _loginCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
 
     /// <summary>把设备码放进剪贴板；失败时不打断登录，页面上仍显示代码。</summary>
     private bool TryCopyToClipboard(string text)
@@ -223,10 +244,17 @@ public sealed partial class AccountsViewModel : ViewModelBase
             return;
         }
 
-        _store.ActiveAccountId = account.Id;
-        await _store.LoadAsync();
-        OnPropertyChanged(nameof(ActiveAccountSummary));
-        StatusMessage = $"已切换到 {account.Username}";
+        try
+        {
+            await _store.SetActiveAsync(account.Id);
+            OnPropertyChanged(nameof(ActiveAccountSummary));
+            StatusMessage = $"已切换到 {account.Username}";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "切换当前账户失败");
+            ErrorMessage = ex.Message;
+        }
     }
 
     [RelayCommand]

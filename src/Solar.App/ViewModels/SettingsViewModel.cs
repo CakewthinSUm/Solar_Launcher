@@ -159,6 +159,23 @@ public sealed partial class SettingsViewModel : ViewModelBase
     /// <summary>版本清单的官方地址；输入框留空时保存的就是它。</summary>
     private const string DefaultVersionManifestUrl = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+
+        if (e.PropertyName is not nameof(HasUnsavedChanges)
+            and not nameof(IsBusy)
+            and not nameof(DetectedJava)
+            and not nameof(SystemMemoryText)
+            and not nameof(AutoMemoryPreview)
+            and not nameof(EffectiveMinecraftDirectory)
+            and not nameof(ErrorMessage)
+            and not nameof(StatusMessage))
+        {
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(HasUnsavedChanges)));
+        }
+    }
+
     /// <summary>界面上的值与已保存的设置是否有出入。</summary>
     public bool HasUnsavedChanges
     {
@@ -318,6 +335,36 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [RelayCommand]
     private void UseDefaultMinecraftDirectory() => MinecraftDirectory = "";
 
+    /// <summary>用系统文件选择器挑 java.exe。</summary>
+    [RelayCommand]
+    private async Task BrowseJavaAsync()
+    {
+        if (App.MainWindow is not { } window)
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id)
+            {
+                CommitButtonText = "选择 java.exe",
+            };
+            picker.FileTypeFilter.Add(".exe");
+
+            var result = await picker.PickSingleFileAsync();
+            if (!string.IsNullOrEmpty(result?.Path))
+            {
+                JavaPath = result.Path;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "选择 java.exe 失败");
+            await _dialogs.ShowMessageAsync("无法打开文件选择器", "请直接在输入框里填写 java.exe 的完整路径。\n\n" + ex.Message);
+        }
+    }
+
     /// <summary>
     /// 校验并规范化 .minecraft 路径：指到默认目录时存空值（保持便携），
     /// 目录不存在就建出来，建不出来（无权限、驱动器不存在）则在保存前报错。
@@ -425,6 +472,21 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
 
         var s = _settings.Current;
+        var previous = (
+            s.MemoryAllocationMode,
+            s.MaxMemoryMb,
+            s.MinecraftDirectory,
+            s.JavaPath,
+            s.VersionManifestUrl,
+            s.DownloadThreads,
+            s.DownloadMirrorUrl,
+            s.DefaultIsolationScope,
+            s.GameLanguage,
+            s.AfterLaunchAction,
+            s.ModSourcePreference,
+            s.ModMirrorUrl,
+            s.CurseForgeApiKey);
+
         s.MemoryAllocationMode = IsManualMemory ? MemoryAllocationMode.Manual : MemoryAllocationMode.Automatic;
         s.MaxMemoryMb = MemoryAllocator.Clamp(MaxMemoryMb);
         s.MinecraftDirectory = minecraftDirectory;
@@ -454,10 +516,26 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 _modCache.Clear();
             }
 
+            OnPropertyChanged(nameof(HasUnsavedChanges));
             return true;
         }
         catch (Exception ex)
         {
+            // 落盘失败时回滚内存快照，保证 HasUnsavedChanges 与其他服务读到的仍是已持久化配置
+            s.MemoryAllocationMode = previous.MemoryAllocationMode;
+            s.MaxMemoryMb = previous.MaxMemoryMb;
+            s.MinecraftDirectory = previous.MinecraftDirectory;
+            s.JavaPath = previous.JavaPath;
+            s.VersionManifestUrl = previous.VersionManifestUrl;
+            s.DownloadThreads = previous.DownloadThreads;
+            s.DownloadMirrorUrl = previous.DownloadMirrorUrl;
+            s.DefaultIsolationScope = previous.DefaultIsolationScope;
+            s.GameLanguage = previous.GameLanguage;
+            s.AfterLaunchAction = previous.AfterLaunchAction;
+            s.ModSourcePreference = previous.ModSourcePreference;
+            s.ModMirrorUrl = previous.ModMirrorUrl;
+            s.CurseForgeApiKey = previous.CurseForgeApiKey;
+
             _logger.LogError(ex, "保存设置失败");
             await _dialogs.ShowMessageAsync("保存失败", ex.Message);
             return false;

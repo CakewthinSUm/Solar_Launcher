@@ -33,6 +33,15 @@ public sealed partial class HomePage : PageBase
 
     public new HomeViewModel ViewModel { get; }
 
+    private void GoToManage_Click(object sender, RoutedEventArgs e) =>
+        (App.MainWindow as MainWindow)?.NavigateToManage();
+
+    private void GoToAccounts_Click(object sender, RoutedEventArgs e) =>
+        (App.MainWindow as MainWindow)?.NavigateToAccounts();
+
+    private void StatusInfoBar_Closed(Microsoft.UI.Xaml.Controls.InfoBar sender, Microsoft.UI.Xaml.Controls.InfoBarClosedEventArgs args) =>
+        ViewModel.StatusMessage = null;
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(HomeViewModel.IsNoVersionWarningOpen))

@@ -24,14 +24,22 @@ public sealed class ModFileDownloader(ModEndpoints endpoints, ILogger<ModFileDow
     /// 下载用的 HttpClient。与 API 请求分开：资源文件动辄几十 MB，
     /// 超时放宽到 30 分钟，避免一个慢下载拖住整个服务。
     /// </summary>
-    private static readonly HttpClient DownloadClient = new(new HttpClientHandler
+    private static readonly HttpClient DownloadClient = CreateDownloadClient();
+
+    private static HttpClient CreateDownloadClient()
     {
-        AutomaticDecompression = System.Net.DecompressionMethods.All,
-        MaxConnectionsPerServer = 8,
-    })
-    {
-        Timeout = TimeSpan.FromMinutes(30),
-    };
+        var client = new HttpClient(new SocketsHttpHandler
+        {
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
+            MaxConnectionsPerServer = 8,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        })
+        {
+            Timeout = TimeSpan.FromMinutes(30),
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("SolarLauncher/0.2 (https://github.com/CakewthinSUm/Solar_Launcher)");
+        return client;
+    }
 
     public async Task DownloadAsync(ModFile file, string targetPath, CancellationToken ct = default)
     {
@@ -41,8 +49,13 @@ public sealed class ModFileDownloader(ModEndpoints endpoints, ILogger<ModFileDow
             Directory.CreateDirectory(directory);
         }
 
-        var official = new Uri(file.Url);
-        var temp = targetPath + ".part";
+        if (!Uri.TryCreate(file.Url, UriKind.Absolute, out var official)
+            || (official.Scheme != Uri.UriSchemeHttp && official.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new InvalidOperationException($"无效的下载链接：{file.Url}");
+        }
+
+        var temp = $"{targetPath}.{Guid.NewGuid():N}.part";
         var errors = new List<Exception>();
 
         foreach (var candidate in endpoints.Candidates(official))

@@ -182,22 +182,67 @@ public sealed class VersionRepository(
             throw new InvalidOperationException($"找不到版本 {oldId} 的文件夹。");
         }
 
-        if (Directory.Exists(target))
+        var isCaseOnlyRename = string.Equals(oldId, targetId, StringComparison.OrdinalIgnoreCase);
+        if (!isCaseOnlyRename && Directory.Exists(target))
         {
             throw new InvalidOperationException($"已存在同名版本 {targetId}。");
         }
 
+        var moved = false;
         try
         {
-            Directory.Move(source, target);
+            if (isCaseOnlyRename)
+            {
+                // Windows NTFS 大小写不敏感，仅改大小写需经临时目录中转
+                var temp = source + $".{Guid.NewGuid():N}.renaming";
+                Directory.Move(source, temp);
+                try
+                {
+                    Directory.Move(temp, target);
+                }
+                catch
+                {
+                    if (Directory.Exists(temp) && !Directory.Exists(source))
+                    {
+                        Directory.Move(temp, source);
+                    }
+
+                    throw;
+                }
+            }
+            else
+            {
+                Directory.Move(source, target);
+            }
+
+            moved = true;
+            RenameVersionFiles(target, oldId, targetId, isCaseOnlyRename);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            if (moved && Directory.Exists(target) && (!Directory.Exists(source) || isCaseOnlyRename))
+            {
+                try
+                {
+                    if (isCaseOnlyRename)
+                    {
+                        var rollbackTemp = target + $".{Guid.NewGuid():N}.rollback";
+                        Directory.Move(target, rollbackTemp);
+                        Directory.Move(rollbackTemp, source);
+                    }
+                    else
+                    {
+                        Directory.Move(target, source);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
             throw new InvalidOperationException(
                 $"无法重命名版本 {oldId}（可能正在运行或被占用）：{ex.Message}", ex);
         }
-
-        RenameVersionFiles(target, oldId, targetId);
 
         logger.LogInformation("版本 {OldId} 已重命名为 {NewId}", oldId, targetId);
 
@@ -206,21 +251,35 @@ public sealed class VersionRepository(
     }
 
     /// <summary>把 <c>&lt;old&gt;.json</c> / <c>&lt;old&gt;.jar</c> 改成新名字，并改写 JSON 里的 id。</summary>
-    private static void RenameVersionFiles(string directory, string oldId, string newId)
+    private static void RenameVersionFiles(string directory, string oldId, string newId, bool isCaseOnlyRename)
     {
         var oldJson = Path.Combine(directory, oldId + ".json");
         var newJson = Path.Combine(directory, newId + ".json");
         if (File.Exists(oldJson))
         {
             TryRewriteId(oldJson, newId);
-            File.Move(oldJson, newJson);
+            MoveFileSafe(oldJson, newJson, isCaseOnlyRename);
         }
 
         var oldJar = Path.Combine(directory, oldId + ".jar");
         var newJar = Path.Combine(directory, newId + ".jar");
         if (File.Exists(oldJar))
         {
-            File.Move(oldJar, newJar);
+            MoveFileSafe(oldJar, newJar, isCaseOnlyRename);
+        }
+    }
+
+    private static void MoveFileSafe(string source, string destination, bool isCaseOnlyRename)
+    {
+        if (isCaseOnlyRename)
+        {
+            var temp = source + $".{Guid.NewGuid():N}.renaming";
+            File.Move(source, temp);
+            File.Move(temp, destination);
+        }
+        else
+        {
+            File.Move(source, destination);
         }
     }
 
@@ -234,7 +293,9 @@ public sealed class VersionRepository(
             }
 
             json["id"] = newId;
-            File.WriteAllText(jsonPath, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            var temp = $"{jsonPath}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(temp, json.ToJsonString(SolarJson.MinecraftNative));
+            File.Move(temp, jsonPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or JsonException)
         {

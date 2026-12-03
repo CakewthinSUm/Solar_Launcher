@@ -23,7 +23,11 @@ public sealed class ServiceRegistrationTests : IDisposable
         services.AddLogging();
         services.AddSolarCore(_root);
 
-        using var provider = services.BuildServiceProvider();
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true,
+        });
 
         Assert.NotNull(provider.GetRequiredService<MinecraftPaths>());
         Assert.NotNull(provider.GetRequiredService<IVersionRepository>());

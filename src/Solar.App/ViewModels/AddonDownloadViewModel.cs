@@ -228,6 +228,11 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
     {
         var section = AddonSectionInfo.FromKey(parameter as string);
 
+        CancelDebounce();
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+
         _suppressReload = true;
 
         try
@@ -281,13 +286,16 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
 
     private async Task LoadGameVersionsAsync()
     {
-        if (GameVersions.Count > 0)
+        if (GameVersions.Count > 1)
         {
             SelectedGameVersion = AllVersions;
             return;
         }
 
-        GameVersions.Add(AllVersions);
+        if (GameVersions.Count == 0)
+        {
+            GameVersions.Add(AllVersions);
+        }
 
         try
         {
@@ -329,11 +337,29 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
         }
     }
 
-    partial void OnSearchTextChanged(string value) => _ = DebouncedSearchAsync();
+    partial void OnSearchTextChanged(string value)
+    {
+        if (!_suppressReload)
+        {
+            _ = DebouncedSearchAsync();
+        }
+    }
 
-    partial void OnSortIndexChanged(int value) => _ = ReloadAsync();
+    partial void OnSortIndexChanged(int value)
+    {
+        if (!_suppressReload)
+        {
+            _ = ReloadAsync();
+        }
+    }
 
-    partial void OnSourceIndexChanged(int value) => _ = ReloadAsync();
+    partial void OnSourceIndexChanged(int value)
+    {
+        if (!_suppressReload)
+        {
+            _ = ReloadAsync();
+        }
+    }
 
     [RelayCommand]
     private Task LoadMoreAsync() => SearchAsync(reset: false);
@@ -426,13 +452,33 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
     [RelayCommand]
     private Task RefreshAsync() => SearchAsync(reset: true);
 
-    private async Task DebouncedSearchAsync()
+    private CancellationTokenSource? _debounceCts;
+
+    private void CancelDebounce()
     {
         try
         {
-            await Task.Delay(DebounceDelay);
+            _debounceCts?.Cancel();
         }
-        catch (TaskCanceledException)
+        catch (ObjectDisposedException)
+        {
+        }
+
+        _debounceCts?.Dispose();
+        _debounceCts = null;
+    }
+
+    private async Task DebouncedSearchAsync()
+    {
+        CancelDebounce();
+        var cts = new CancellationTokenSource();
+        _debounceCts = cts;
+
+        try
+        {
+            await Task.Delay(DebounceDelay, cts.Token);
+        }
+        catch (OperationCanceledException)
         {
             return;
         }

@@ -86,42 +86,84 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
             throw new InvalidOperationException(error);
         }
 
-        var isSourceDirectory = Directory.Exists(sourcePath);
+        var normalizedSource = sourcePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var entryName = Path.GetFileName(normalizedSource);
+        if (string.IsNullOrEmpty(entryName) || entryName is "." or "..")
+        {
+            throw new InvalidOperationException($"无效的导入路径：{sourcePath}");
+        }
+
+        var isSourceDirectory = Directory.Exists(normalizedSource);
         var directory = GetContentDirectory(kind);
         Directory.CreateDirectory(directory);
 
-        var target = Path.Combine(directory, Path.GetFileName(sourcePath));
+        var target = Path.Combine(directory, entryName);
+        if (!IsInside(directory, target))
+        {
+            throw new InvalidOperationException($"目标路径超出内容目录：{entryName}");
+        }
 
-        // 同名条目可能是文件也可能是文件夹（资源包两种形式都合法），
-        // 类型不同时 File.Copy / Directory.Delete 都会失败，所以先按目标类型清掉。
-        var targetIsDirectory = Directory.Exists(target);
-        var targetIsFile = File.Exists(target);
+        var fullSource = Path.GetFullPath(normalizedSource);
+        var fullTarget = Path.GetFullPath(target);
+
+        if (isSourceDirectory && IsInside(fullSource, fullTarget))
+        {
+            throw new InvalidOperationException("不能将父目录导入到其自身子目录中。");
+        }
+
+        // 同名条目可能是文件也可能是文件夹（资源包两种形式都合法）
+        var targetIsDirectory = Directory.Exists(fullTarget);
+        var targetIsFile = File.Exists(fullTarget);
 
         if (targetIsDirectory || targetIsFile)
         {
             if (!overwrite)
             {
-                throw new IOException($"已存在同名条目：{Path.GetFileName(target)}");
+                throw new IOException($"已存在同名条目：{entryName}");
             }
 
-            if (targetIsDirectory)
+            // 来源就是目标本身：保留原文件，绝不能先删再拷导致数据丢失
+            if (string.Equals(fullSource, fullTarget, StringComparison.OrdinalIgnoreCase))
             {
-                Directory.Delete(target, recursive: true);
+                return;
+            }
+        }
+
+        // 先复制到临时位置，成功后再替换目标，避免中途取消或失败同时丢掉新旧两份文件
+        var staging = Path.Combine(directory, $".{entryName}.{Guid.NewGuid():N}.importing");
+        try
+        {
+            if (isSourceDirectory)
+            {
+                await Task.Run(() => CopyDirectory(fullSource, staging, ct), ct).ConfigureAwait(false);
             }
             else
             {
-                File.Delete(target);
+                await Task.Run(() => File.Copy(fullSource, staging, overwrite: true), ct).ConfigureAwait(false);
+            }
+
+            if (Directory.Exists(fullTarget))
+            {
+                Directory.Delete(fullTarget, recursive: true);
+            }
+            else if (File.Exists(fullTarget))
+            {
+                File.Delete(fullTarget);
+            }
+
+            if (isSourceDirectory)
+            {
+                Directory.Move(staging, fullTarget);
+            }
+            else
+            {
+                File.Move(staging, fullTarget, overwrite: true);
             }
         }
-
-        // 复制而非移动：来源可能是用户自己的下载目录，搬走会让原文件消失
-        if (isSourceDirectory)
+        catch
         {
-            await Task.Run(() => CopyDirectory(sourcePath, target, ct), ct);
-        }
-        else
-        {
-            await Task.Run(() => File.Copy(sourcePath, target, overwrite: false), ct);
+            TryCleanupStaging(staging);
+            throw;
         }
     }
 
@@ -184,12 +226,19 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         }
 
         // /select, 让资源管理器打开父目录并选中该项
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        try
         {
-            FileName = "explorer.exe",
-            Arguments = $"/select,\"{pack.FullPath}\"",
-            UseShellExecute = true,
-        });
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{pack.FullPath}\"",
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            // 资源管理器启动失败不影响主流程
+        }
     }
 
     /// <summary>
@@ -248,6 +297,13 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
     {
         Directory.CreateDirectory(target);
 
+        foreach (var subDirectory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+        {
+            ct.ThrowIfCancellationRequested();
+            var relative = Path.GetRelativePath(source, subDirectory);
+            Directory.CreateDirectory(Path.Combine(target, relative));
+        }
+
         foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
         {
             ct.ThrowIfCancellationRequested();
@@ -256,6 +312,27 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
             var destination = Path.Combine(target, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(file, destination, overwrite: true);
+        }
+    }
+
+    private static void TryCleanupStaging(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+            else if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 }
