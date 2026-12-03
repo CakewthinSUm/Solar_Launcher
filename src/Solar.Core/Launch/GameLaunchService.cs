@@ -94,16 +94,35 @@ public sealed class GameLaunchService(
 
         var launched = launcher.Start(context);
 
-        // 进程起来不等于启动成功：Java 参数错误、缺库、加载器崩溃都会让进程很快退出。
-        // 等到窗口真的出现再报成功，失败时把日志尾部带出来，用户不用自己翻日志。
-        stageProgress?.Report(new LaunchStageChanged(LaunchStage.WaitingForWindow, "正在等待游戏窗口…"));
-        await WaitForGameWindowAsync(launched, ct).ConfigureAwait(false);
+        try
+        {
+            // 进程起来不等于启动成功：Java 参数错误、缺库、加载器崩溃都会让进程很快退出。
+            // 等到窗口真的出现再报成功，失败时把日志尾部带出来，用户不用自己翻日志。
+            stageProgress?.Report(new LaunchStageChanged(LaunchStage.WaitingForWindow, "正在等待游戏窗口…"));
+            await WaitForGameWindowAsync(launched, ct).ConfigureAwait(false);
 
-        instance.LastPlayedAt = DateTimeOffset.Now;
-        await versionRepository.SaveSettingsAsync(instance, ct).ConfigureAwait(false);
-        logger.LogInformation("版本 {Version} 已启动，pid={Pid}", instance.Name, launched.Process.Id);
+            instance.LastPlayedAt = DateTimeOffset.Now;
+            await versionRepository.SaveSettingsAsync(instance, ct).ConfigureAwait(false);
+            logger.LogInformation("版本 {Version} 已启动，pid={Pid}", instance.Name, launched.Process.Id);
 
-        return launched.Process;
+            return launched.Process;
+        }
+        catch
+        {
+            try
+            {
+                if (!launched.Process.HasExited)
+                {
+                    launched.Process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
+
+            launched.Process.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -131,6 +150,7 @@ public sealed class GameLaunchService(
             if (File.Exists(yosbrPath))
             {
                 optionsPath = yosbrPath;
+                createdNew = false;
             }
         }
 
@@ -152,7 +172,7 @@ public sealed class GameLaunchService(
                 : current.ToLowerInvariant();
 
             // 1.1–1.10 必须大写结尾
-            if (mc is { Major: 1, Minor: <= 10 })
+            if (mc is { Major: 1, Minor: <= 10 } && required.Length >= 2)
             {
                 required = required[..^2] + required[^2..].ToUpperInvariant();
             }
@@ -294,7 +314,18 @@ public sealed class GameLaunchService(
 
     private static InvalidOperationException GameExited(LaunchedGame launched)
     {
-        var code = launched.Process.HasExited ? launched.Process.ExitCode : -1;
+        var code = -1;
+        try
+        {
+            if (launched.Process.HasExited)
+            {
+                code = launched.Process.ExitCode;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
         var tail = ReadLogTail(launched.LogPath, 10);
 
         return new InvalidOperationException(

@@ -398,6 +398,19 @@ public static class MarkdownLite
             return;
         }
 
+        // 代码块内部原样保留：不脱 HTML 标签（避免吞掉 <String> 等泛型）、不合并缩进、不做行内 Markdown 解析
+        if (kind == MarkdownBlockKind.Code)
+        {
+            var code = text.Trim('\r', '\n');
+            if (code.Length == 0)
+            {
+                return;
+            }
+
+            blocks.Add(new MarkdownBlock(kind, code, [new MarkdownSpan(code, MarkdownSpanKind.Code)]));
+            return;
+        }
+
         // 顺序有讲究：先拆掉「链接包图片」的徽章（否则内层图片被拿掉后会剩一对空方括号），
         // 再去图片、去 HTML，最后清掉因此留下的空括号与多余空白
         var cleaned = CollapseBlankets(StripHtml(StripImages(StripLinkedImages(text)))).Trim();

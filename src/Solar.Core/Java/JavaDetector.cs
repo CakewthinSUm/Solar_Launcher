@@ -5,7 +5,7 @@ using Solar.Core.Paths;
 
 namespace Solar.Core.Java;
 
-public sealed record JavaRuntime(string Path, string Version, int MajorVersion)
+public sealed record JavaRuntime(string Path, string Version, int MajorVersion, bool Is64Bit = true)
 {
     public override string ToString() => $"Java {MajorVersion} ({Version})";
 }
@@ -25,6 +25,14 @@ public interface IJavaDetector
 
 public sealed partial class JavaDetector(ILogger<JavaDetector> logger, MinecraftPaths paths) : IJavaDetector
 {
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
+    private static readonly EnumerationOptions ScanOptions = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        MaxRecursionDepth = 5,
+    };
+
     [GeneratedRegex(@"version ""(?<version>[^""]+)""", RegexOptions.IgnoreCase)]
     private static partial Regex VersionPattern();
 
@@ -47,7 +55,7 @@ public sealed partial class JavaDetector(ILogger<JavaDetector> logger, Minecraft
 
             try
             {
-                candidates.AddRange(Directory.EnumerateFiles(root, "java.exe", SearchOption.AllDirectories));
+                candidates.AddRange(Directory.EnumerateFiles(root, "java.exe", ScanOptions));
             }
             catch (Exception ex)
             {
@@ -55,24 +63,28 @@ public sealed partial class JavaDetector(ILogger<JavaDetector> logger, Minecraft
             }
         }
 
-        var results = new List<JavaRuntime>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unique = candidates
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(File.Exists)
+            .ToList();
 
-        foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (!seen.Add(candidate) || !File.Exists(candidate))
+        var results = new System.Collections.Concurrent.ConcurrentBag<JavaRuntime>();
+        await Parallel.ForEachAsync(
+            unique,
+            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+            async (candidate, token) =>
             {
-                continue;
-            }
+                var runtime = await ProbeAsync(candidate, token).ConfigureAwait(false);
+                if (runtime is not null)
+                {
+                    results.Add(runtime);
+                }
+            }).ConfigureAwait(false);
 
-            var runtime = await ProbeAsync(candidate, ct).ConfigureAwait(false);
-            if (runtime is not null)
-            {
-                results.Add(runtime);
-            }
-        }
-
-        return results.OrderByDescending(r => r.MajorVersion).ToList();
+        return results
+            .OrderByDescending(r => r.Is64Bit)
+            .ThenByDescending(r => r.MajorVersion)
+            .ToList();
     }
 
     public JavaRuntime? Select(IReadOnlyList<JavaRuntime> runtimes, JavaRequirement requirement)
@@ -81,6 +93,16 @@ public sealed partial class JavaDetector(ILogger<JavaDetector> logger, Minecraft
         if (candidates.Count == 0)
         {
             return null;
+        }
+
+        // 在 64 位系统上优先 64 位 Java（32 位 JVM 无法分配大内存、不支持 ZGC 且无法加载 64 位 natives）
+        if (Environment.Is64BitOperatingSystem)
+        {
+            var x64 = candidates.Where(r => r.Is64Bit).ToList();
+            if (x64.Count > 0)
+            {
+                candidates = x64;
+            }
         }
 
         // 恰好是下限最稳（模组生态通常只验证过这个版本）；
@@ -131,8 +153,40 @@ public sealed partial class JavaDetector(ILogger<JavaDetector> logger, Minecraft
                 return null;
             }
 
-            var stderr = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
-            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(ProbeTimeout);
+            var token = timeoutCts.Token;
+
+            string stderr;
+            try
+            {
+                var stdoutTask = process.StandardOutput.ReadToEndAsync(token);
+                var stderrTask = process.StandardError.ReadToEndAsync(token);
+                await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+                stderr = stderrTask.Result;
+                await process.WaitForExitAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                catch
+                {
+                }
+
+                if (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+
+                logger.LogDebug("探测 Java 超时: {Path}", javaPath);
+                return null;
+            }
 
             var match = VersionPattern().Match(stderr);
             if (!match.Success)
@@ -142,7 +196,17 @@ public sealed partial class JavaDetector(ILogger<JavaDetector> logger, Minecraft
 
             var version = match.Groups["version"].Value;
             var major = ParseMajor(version);
-            return major <= 0 ? null : new JavaRuntime(javaPath, version, major);
+            if (major <= 0)
+            {
+                return null;
+            }
+
+            var is64Bit = stderr.Contains("64-Bit", StringComparison.OrdinalIgnoreCase)
+                          || stderr.Contains("amd64", StringComparison.OrdinalIgnoreCase)
+                          || stderr.Contains("aarch64", StringComparison.OrdinalIgnoreCase)
+                          || (!stderr.Contains("32-Bit", StringComparison.OrdinalIgnoreCase)
+                              && !javaPath.Contains("Program Files (x86)", StringComparison.OrdinalIgnoreCase));
+            return new JavaRuntime(javaPath, version, major, is64Bit);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

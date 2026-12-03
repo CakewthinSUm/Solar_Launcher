@@ -9,9 +9,9 @@ public enum AccountType
 /// <summary>
 /// 一个已登录的正版账户。
 /// <para>
-/// 这里只保存"展示用的身份信息"和"下次静默刷新所需的句柄"。
-/// 真正的 OAuth / XSTS / Minecraft 令牌由 CmlLib 的账户管理器保管，
-/// 存放在 <c>%APPDATA%\SolarLauncher\msa-accounts.json</c>，不经过本类。
+/// 这里只保存展示用的身份信息（用户名、UUID、XUID、微软邮箱），不含任何令牌：
+/// Xbox / XSTS / Minecraft 会话由 DPAPI 加密存在 <c>msa-accounts.json</c>，
+/// Microsoft OAuth Refresh Token 由 MSAL 经 DPAPI 加密存在 <c>msal-cache.bin</c>。
 /// </para>
 /// </summary>
 public sealed class GameAccount

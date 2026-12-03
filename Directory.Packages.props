@@ -26,6 +26,7 @@
     <!-- MSAL 适配层不在上面的包依赖里，需要单独引用 -->
     <PackageVersion Include="XboxAuthNet.Game.Msal" Version="0.2.0" />
     <PackageVersion Include="Microsoft.Identity.Client" Version="4.61.3" />
+    <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="4.5.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />

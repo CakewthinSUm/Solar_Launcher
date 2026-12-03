@@ -65,8 +65,21 @@ public sealed class ModpackService(
             progress?.Report(new ModpackInstallProgress(
                 ModpackInstallStage.Preparing, "正在解析整合包…"));
 
-            using var zip = ZipFile.OpenRead(archive);
-            return await ReadPlanAsync(zip, archive, version, ct).ConfigureAwait(false);
+            string? modrinthJson = null;
+            string? curseForgeJson = null;
+            using (var zip = ZipFile.OpenRead(archive))
+            {
+                if (zip.GetEntry("modrinth.index.json") is { } indexEntry)
+                {
+                    modrinthJson = await ReadEntryTextAsync(indexEntry, ct).ConfigureAwait(false);
+                }
+                else if (zip.GetEntry("manifest.json") is { } manifestEntry)
+                {
+                    curseForgeJson = await ReadEntryTextAsync(manifestEntry, ct).ConfigureAwait(false);
+                }
+            }
+
+            return await BuildPlanAsync(modrinthJson, curseForgeJson, archive, version, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -75,16 +88,16 @@ public sealed class ModpackService(
         }
     }
 
-    private async Task<ModpackPlan> ReadPlanAsync(
-        ZipArchive zip,
+    private async Task<ModpackPlan> BuildPlanAsync(
+        string? modrinthJson,
+        string? curseForgeJson,
         string archive,
         ModVersion version,
         CancellationToken ct)
     {
-        if (zip.GetEntry("modrinth.index.json") is { } indexEntry)
+        if (modrinthJson is not null)
         {
-            var data = ModpackManifestReader.ReadModrinthIndex(await ReadEntryTextAsync(indexEntry, ct)
-                .ConfigureAwait(false));
+            var data = ModpackManifestReader.ReadModrinthIndex(modrinthJson);
 
             if (string.IsNullOrWhiteSpace(data.MinecraftVersion))
             {
@@ -112,10 +125,9 @@ public sealed class ModpackService(
             };
         }
 
-        if (zip.GetEntry("manifest.json") is { } manifestEntry)
+        if (curseForgeJson is not null)
         {
-            var data = ModpackManifestReader.ReadCurseForgeManifest(await ReadEntryTextAsync(manifestEntry, ct)
-                .ConfigureAwait(false));
+            var data = ModpackManifestReader.ReadCurseForgeManifest(curseForgeJson);
 
             if (data.Loader != ModLoader.Vanilla && string.IsNullOrWhiteSpace(data.LoaderVersion))
             {
@@ -128,7 +140,7 @@ public sealed class ModpackService(
             return new ModpackPlan
             {
                 ArchivePath = archive,
-                Name = data.Name,
+                Name = string.IsNullOrWhiteSpace(data.Name) ? version.Name : data.Name,
                 MinecraftVersion = data.MinecraftVersion,
                 Loader = data.Loader,
                 LoaderVersion = data.LoaderVersion,
@@ -145,31 +157,77 @@ public sealed class ModpackService(
     }
 
     /// <summary>
-    /// CurseForge 的 manifest 只给 projectID/fileID，文件名与下载地址要逐个查。
-    /// 文件被作者关闭分发时下载地址为空，记进失败清单而不是让整包安装失败。
+    /// CurseForge 的 manifest 只给 projectID/fileID，优先用批量接口 <c>POST /v1/mods/files</c> 一次查回，
+    /// 批量失败或缺失的条目再退回单文件查询。文件被作者关闭分发时记进失败清单而不是让整包失败。
     /// </summary>
     private async Task<(IReadOnlyList<ModpackFile> Files, IReadOnlyList<string> Failed)> ResolveCurseForgeFilesAsync(
         IReadOnlyList<CurseForgeManifestEntry> entries,
         CancellationToken ct)
     {
         var resolved = new ModpackFile?[entries.Count];
+        var byFileId = new Dictionary<long, CurseForgeDtos.FileDto>();
 
-        await Parallel.ForEachAsync(
-            Enumerable.Range(0, entries.Count),
-            new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
-            async (index, token) =>
+        // 按每批 100 个 fileIds 批量拉取，避免 300+ 个 Mod 发 300 次单独 GET 请求
+        const int BatchSize = 100;
+        var batchUrl = new Uri(CurseForgeApiBase, "mods/files");
+        foreach (var chunk in entries.Select(e => e.FileId).Distinct().Chunk(BatchSize))
+        {
+            try
             {
-                var entry = entries[index];
+                var batch = await http
+                    .PostCurseForgeJsonAsync<CurseForgeFilesBatchResponse>(
+                        batchUrl,
+                        new { fileIds = chunk },
+                        CurseForgeJson,
+                        ct)
+                    .ConfigureAwait(false);
 
-                try
+                if (batch.Data is not null)
                 {
-                    resolved[index] = await ResolveCurseForgeFileAsync(entry, token).ConfigureAwait(false);
+                    foreach (var dto in batch.Data)
+                    {
+                        byFileId[dto.Id] = dto;
+                    }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogDebug(ex, "批量解析 CurseForge 文件失败，将对缺失条目退回单文件查询");
+            }
+        }
+
+        var missingIndices = new List<int>();
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (byFileId.TryGetValue(entries[i].FileId, out var dto))
+            {
+                resolved[i] = ToModpackFile(dto);
+            }
+            else
+            {
+                missingIndices.Add(i);
+            }
+        }
+
+        if (missingIndices.Count > 0)
+        {
+            await Parallel.ForEachAsync(
+                missingIndices,
+                new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct },
+                async (index, token) =>
                 {
-                    logger.LogWarning(ex, "解析 CurseForge 文件 {ProjectId}/{FileId} 失败", entry.ProjectId, entry.FileId);
-                }
-            }).ConfigureAwait(false);
+                    var entry = entries[index];
+
+                    try
+                    {
+                        resolved[index] = await ResolveCurseForgeFileAsync(entry, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+                    {
+                        logger.LogWarning(ex, "解析 CurseForge 文件 {ProjectId}/{FileId} 失败", entry.ProjectId, entry.FileId);
+                    }
+                }).ConfigureAwait(false);
+        }
 
         var files = new List<ModpackFile>(entries.Count);
         var failed = new List<string>();
@@ -199,15 +257,21 @@ public sealed class ModpackService(
             .GetCurseForgeJsonAsync<CurseForgeFileResponse>(url, CurseForgeJson, ct)
             .ConfigureAwait(false);
 
-        var file = response.Data;
+        return ToModpackFile(response.Data);
+    }
+
+    private static ModpackFile? ToModpackFile(CurseForgeDtos.FileDto? file)
+    {
         if (file?.DownloadUrl is null)
         {
             return null;
         }
 
-        // 文件名来自服务端，不能让它带路径分隔符拼到 mods/ 之外
+        // 文件名来自服务端，不能让它带路径分隔符或 .. 拼到 mods/ 之外
         var name = Path.GetFileName(file.FileName);
-        if (string.IsNullOrWhiteSpace(name) || !string.Equals(name, file.FileName, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(name)
+            || name is "." or ".."
+            || !string.Equals(name, file.FileName, StringComparison.Ordinal))
         {
             return null;
         }
@@ -426,14 +490,15 @@ public sealed class ModpackService(
             {
                 ct.ThrowIfCancellationRequested();
 
-                // 目录条目以 / 结尾，Name 为空
+                // 目录条目以 / 或 \ 结尾，Name 为空；Windows 打包的 zip 可能带反斜杠
+                var normalized = entry.FullName.Replace('\\', '/');
                 if (entry.Name.Length == 0
-                    || !entry.FullName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    || !normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
 
-                var relative = entry.FullName[prefix.Length..];
+                var relative = normalized[prefix.Length..];
                 var target = ModpackManifestReader.CombineUnderRoot(root, relative);
                 if (target is null)
                 {
@@ -497,8 +562,23 @@ public sealed class ModpackService(
         return await reader.ReadToEndAsync(ct).ConfigureAwait(false);
     }
 
-    private static string SafeFileName(string name) =>
-        string.IsNullOrWhiteSpace(name) ? "modpack.zip" : Path.GetFileName(name);
+    private static string SafeFileName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return "modpack.zip";
+        }
+
+        var fileName = Path.GetFileName(name.Trim());
+        if (string.IsNullOrWhiteSpace(fileName)
+            || fileName is "." or ".."
+            || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return "modpack.zip";
+        }
+
+        return fileName;
+    }
 
     private static void TryDeleteDirectory(string directory)
     {
@@ -519,5 +599,11 @@ public sealed class ModpackService(
     private sealed class CurseForgeFileResponse
     {
         public CurseForgeDtos.FileDto? Data { get; set; }
+    }
+
+    /// <summary>CurseForge 批量文件接口的响应外壳（<c>{ "data": [ ... ] }</c>）。</summary>
+    private sealed class CurseForgeFilesBatchResponse
+    {
+        public List<CurseForgeDtos.FileDto>? Data { get; set; }
     }
 }

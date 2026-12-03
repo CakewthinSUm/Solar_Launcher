@@ -4,10 +4,27 @@ using Xunit;
 
 namespace Solar.Core.Tests;
 
-public class AccountStoreTests
+public class AccountStoreTests : IDisposable
 {
-    private static AppPaths NewPaths() =>
-        new(Path.Combine(Path.GetTempPath(), "solar-acc-" + Guid.NewGuid().ToString("N")));
+    private readonly List<string> _tempDirs = new();
+
+    private AppPaths NewPaths()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "solar-acc-" + Guid.NewGuid().ToString("N"));
+        _tempDirs.Add(dir);
+        return new AppPaths(dir);
+    }
+
+    public void Dispose()
+    {
+        foreach (var dir in _tempDirs)
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
 
     private static GameAccount NewAccount(string id, string name = "Steve") => new()
     {
@@ -105,6 +122,23 @@ public class AccountStoreTests
         // 令牌由 CmlLib 的账户管理器单独保管，这个文件只放展示信息
         Assert.DoesNotContain("token", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("xsts", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SetActivePersistsAcrossInstancesAndSurvivesSave()
+    {
+        var paths = NewPaths();
+        var first = new AccountStore(paths);
+        await first.SaveAsync(NewAccount("first", "Steve"));
+        await first.SaveAsync(NewAccount("second", "Alex"));
+
+        await first.SetActiveAsync("second");
+        await first.SaveAsync(NewAccount("first", "Steve2"));
+        Assert.Equal("second", first.ActiveAccountId);
+
+        var reloaded = new AccountStore(paths);
+        await reloaded.LoadAsync();
+        Assert.Equal("second", reloaded.ActiveAccountId);
     }
 }
 

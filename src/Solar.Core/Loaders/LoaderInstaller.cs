@@ -220,7 +220,9 @@ public sealed class LoaderInstaller(
             ["MINECRAFT_JAR"] = Path.Combine(minecraft.Versions, minecraftVersion, minecraftVersion + ".jar"),
 
             // 原版 jar 的 SHA1，部分 processor 用它做校验
-            ["MINECRAFT_JAR_SHA"] = "",
+            ["MINECRAFT_JAR_SHA"] = ComputeFileSha1(Path.Combine(minecraft.Versions, minecraftVersion, minecraftVersion + ".jar")),
+            ["INSTALLER"] = installerPath,
+            ["ROOT"] = minecraft.MinecraftRoot,
         };
 
         foreach (var (key, entry) in profile.Data)
@@ -254,13 +256,8 @@ public sealed class LoaderInstaller(
             index++;
             progress?.Report(new LoaderInstallProgress("正在执行安装步骤", index, processors.Count));
 
-            var outputs = processor.Outputs?.Keys
-                .Select(k => ForgeDataResolver.ExpandPlaceholders(
-                    k, resolvedData, minecraft.Libraries, extractDirectory))
-                .ToList() ?? [];
-
-            // 输出已存在且哈希匹配就跳过，便于中断后重跑
-            if (outputs.Count > 0 && outputs.All(File.Exists))
+            // 输出已存在且哈希匹配才跳过，避免中断留下的半截文件跳过安装步骤
+            if (processor.Outputs is { Count: > 0 } && AreOutputsValid(processor.Outputs, resolvedData, extractDirectory))
             {
                 logger.LogDebug("跳过已完成的安装步骤: {Jar}", processor.Jar);
                 continue;
@@ -319,9 +316,33 @@ public sealed class LoaderInstaller(
         using var process = Process.Start(startInfo)
                             ?? throw new InvalidOperationException("无法启动 Java 安装进程。");
 
-        var stdout = await process.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
-        var stderr = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
-        await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        string stdout;
+        string stderr;
+        try
+        {
+            // 并发读取 stdout 与 stderr，防止任一管道写满导致子进程死锁
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+            var stderrTask = process.StandardError.ReadToEndAsync(ct);
+            await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+            stdout = stdoutTask.Result;
+            stderr = stderrTask.Result;
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
+
+            throw;
+        }
 
         if (process.ExitCode != 0)
         {
@@ -419,13 +440,54 @@ public sealed class LoaderInstaller(
             return;
         }
 
+        using var downloadClient = MirrorRewritingHandler.CreateClient(null);
         var installer = new CmlLib.Core.Installers.ParallelGameInstaller(
             maxChecker: 4,
             maxDownloader: 8,
             boundedCapacity: 512,
-            MirrorRewritingHandler.CreateClient(null));
+            downloadClient);
 
         await installer.Install(files, null, null, ct).ConfigureAwait(false);
+    }
+
+    private bool AreOutputsValid(
+        Dictionary<string, string> outputs,
+        Dictionary<string, string> resolvedData,
+        string extractDirectory)
+    {
+        foreach (var (rawPath, rawExpectedSha1) in outputs)
+        {
+            var outputPath = ForgeDataResolver.Resolve(rawPath, resolvedData, minecraft.Libraries, extractDirectory);
+            if (!File.Exists(outputPath))
+            {
+                return false;
+            }
+
+            var expectedSha1 = ForgeDataResolver.Resolve(rawExpectedSha1, resolvedData, minecraft.Libraries, extractDirectory)
+                .Trim().Trim('\'');
+
+            if (!string.IsNullOrEmpty(expectedSha1))
+            {
+                var actualSha1 = ComputeFileSha1(outputPath);
+                if (!string.Equals(actualSha1, expectedSha1, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static string ComputeFileSha1(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return "";
+        }
+
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(stream)).ToLowerInvariant();
     }
 
     private static string BuildFileName(string artifact, string version, string? classifier, string extension)
@@ -464,12 +526,15 @@ public sealed class LoaderInstaller(
     private static void ExtractDataFiles(ZipArchive archive, string extractDirectory)
     {
         Directory.CreateDirectory(extractDirectory);
+        var fullRoot = Path.GetFullPath(extractDirectory).TrimEnd(Path.DirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
 
         foreach (var entry in archive.Entries)
         {
             // 只解压 data/ 与 maven/ 下的内容
-            if (!entry.FullName.StartsWith("data/", StringComparison.OrdinalIgnoreCase)
-                && !entry.FullName.StartsWith("maven/", StringComparison.OrdinalIgnoreCase))
+            var normalized = entry.FullName.Replace('\\', '/');
+            if (!normalized.StartsWith("data/", StringComparison.OrdinalIgnoreCase)
+                && !normalized.StartsWith("maven/", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -479,9 +544,15 @@ public sealed class LoaderInstaller(
                 continue;
             }
 
-            var destination = Path.Combine(
+            var destination = Path.GetFullPath(Path.Combine(
                 extractDirectory,
-                entry.FullName.Replace('/', Path.DirectorySeparatorChar));
+                normalized.Replace('/', Path.DirectorySeparatorChar)));
+
+            // Zip Slip 防护：禁止 ../ 逃逸出解压目录
+            if (!destination.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"安装器压缩包包含不安全的路径：{entry.FullName}");
+            }
 
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             entry.ExtractToFile(destination, overwrite: true);

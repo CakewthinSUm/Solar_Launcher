@@ -182,6 +182,32 @@ public sealed class ContentManagerTests : IDisposable
         Assert.True(File.Exists(outside));
     }
 
+    [Fact]
+    public async Task ImportFolderWithTrailingSeparatorDoesNotWipeContentDirectory()
+    {
+        var existingPack = Path.Combine(_content.GetContentDirectory(ContentKind.ResourcePacks), "keep.zip");
+        WriteFile(existingPack, "keep");
+
+        var source = Path.Combine(_root, "download", "newpack");
+        WriteFile(Path.Combine(source, "pack.mcmeta"), "meta");
+
+        await _content.ImportAsync(ContentKind.ResourcePacks, source + Path.DirectorySeparatorChar, overwrite: true);
+
+        Assert.True(File.Exists(existingPack));
+        Assert.True(File.Exists(Path.Combine(_content.GetContentDirectory(ContentKind.ResourcePacks), "newpack", "pack.mcmeta")));
+    }
+
+    [Fact]
+    public async Task SelfImportWithOverwritePreservesFile()
+    {
+        var target = Path.Combine(_content.GetContentDirectory(ContentKind.Mods), "sodium.jar");
+        WriteFile(target, "keep-me");
+
+        await _content.ImportAsync(ContentKind.Mods, target, overwrite: true);
+
+        Assert.Equal("keep-me", ReadFile(target));
+    }
+
     private static void WriteFile(string path, string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

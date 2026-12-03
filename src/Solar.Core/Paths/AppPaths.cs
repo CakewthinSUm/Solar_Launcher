@@ -33,9 +33,19 @@ public sealed class AppPaths
     public string SettingsFile => Path.Combine(Data, "settings.json");
     public string AccountsFile => Path.Combine(Data, "accounts.json");
 
+    /// <summary>DPAPI 加密保存的 Xbox / XSTS / Minecraft 会话缓存。</summary>
+    public string MsaAccountsFile => Path.Combine(Data, "msa-accounts.json");
+
+    /// <summary>DPAPI 加密保存的 MSAL OAuth Refresh Token 缓存。</summary>
+    public string MsalCacheFile => Path.Combine(Data, "msal-cache.bin");
+
+    /// <summary>是否处于显式隔离目录模式（测试 / 便携 / 探针），不读取宿主机全局旧缓存。</summary>
+    public bool IsPortable { get; }
+
     public AppPaths(string? root = null, string? dataRoot = null)
     {
         Root = Path.GetFullPath(root ?? ResolveDefaultRoot());
+        IsPortable = root is not null || dataRoot is not null;
 
         if (dataRoot is not null)
         {

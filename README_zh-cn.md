@@ -133,7 +133,8 @@ Forge / NeoForge 的 installer 不是简单解压：它要跑若干 processor（
 令牌链（OAuth → Xbox Live → XSTS → Minecraft Services）由
 [CmlLib.Core.Auth.Microsoft](https://github.com/CmlLib/CmlLib.Core.Auth.Microsoft) 完成。
 `%APPDATA%\SolarLauncher\accounts.json` 只存用户名、UUID、XUID 等展示信息，**不含任何令牌**；
-令牌在 `%APPDATA%\SolarLauncher\msa-accounts.json`。
+Xbox / XSTS / Minecraft 会话经 Windows DPAPI 加密存在 `%APPDATA%\SolarLauncher\msa-accounts.json`，
+Microsoft OAuth 刷新令牌由 MSAL 经 Windows DPAPI 加密存在 `%APPDATA%\SolarLauncher\msal-cache.bin`。
 
 > **客户端 ID 已内置**：启动器随包分发自己的 Azure 应用 ID，登录无需任何配置。
 > 详见下方[账户配置](#账户配置)。

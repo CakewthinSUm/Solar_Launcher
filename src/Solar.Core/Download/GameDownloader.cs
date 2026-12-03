@@ -91,12 +91,14 @@ public sealed class GameDownloader(
 
         logger.LogInformation("开始下载 {Version}：共 {Count} 个文件", version.Id, files.Count);
 
+        using var downloadClient = MirrorRewritingHandler.CreateClient(
+            MirrorRewritingHandler.ParseMirror(settings.Current.DownloadMirrorUrl));
+
         var installer = new ParallelGameInstaller(
             maxChecker: 4,
             maxDownloader: Math.Clamp(settings.Current.DownloadThreads, 1, 32),
             boundedCapacity: 2048,
-            MirrorRewritingHandler.CreateClient(
-                MirrorRewritingHandler.ParseMirror(settings.Current.DownloadMirrorUrl)));
+            downloadClient);
 
         // 文件级与字节级进度来自两条独立的流，各自只带一半信息。
         // 用一个快照合并后再上报，否则 UI 会在两种数值之间来回跳。

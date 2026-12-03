@@ -112,8 +112,9 @@ Login uses the OAuth **device code flow**: click "Sign in" and the launcher show
 
 The token chain (OAuth → Xbox Live → XSTS → Minecraft Services) is handled by
 [CmlLib.Core.Auth.Microsoft](https://github.com/CmlLib/CmlLib.Core.Auth.Microsoft).
-`%APPDATA%\SolarLauncher\accounts.json` stores only display data such as username, UUID, and XUID, **no tokens**;
-tokens live in `%APPDATA%\SolarLauncher\msa-accounts.json`.
+`%APPDATA%\SolarLauncher\accounts.json` stores only display data such as username, UUID, and XUID (**no tokens**);
+Xbox/XSTS/Minecraft sessions live DPAPI-encrypted in `%APPDATA%\SolarLauncher\msa-accounts.json`, and
+Microsoft OAuth refresh tokens live DPAPI-encrypted in `%APPDATA%\SolarLauncher\msal-cache.bin`.
 
 > **Client ID is built in**: the launcher ships its own Azure application ID, so login needs no configuration.
 > See [Account configuration](#-account-configuration) below.

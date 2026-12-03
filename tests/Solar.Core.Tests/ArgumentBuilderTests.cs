@@ -209,6 +209,19 @@ public class ArgumentBuilderTests
     }
 
     [Fact]
+    public void ExtraJvmGcFlagSuppressesDefaultZgc()
+    {
+        var context = CreateContext();
+        context.Settings.ExtraJvmArguments = "-XX:+UseG1GC";
+
+        var args = new ArgumentBuilder().BuildJvmArguments(context);
+
+        Assert.Contains("-XX:+UseG1GC", args);
+        Assert.DoesNotContain("-XX:+UseZGC", args);
+        Assert.Equal("net.minecraft.client.main.Main", args[^1]);
+    }
+
+    [Fact]
     public void HeapLimitComesFromContext()
     {
         // 用多少内存由 LaunchContextFactory 算好后写进上下文，参数构建器只负责拼参数
