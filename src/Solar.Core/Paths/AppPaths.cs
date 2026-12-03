@@ -8,13 +8,14 @@ namespace Solar.Core.Paths;
 /// 删掉程序目录都不会丢登录状态。
 /// </para>
 /// <para>
-/// 显式传入 <c>root</c> 时按完全便携的布局处理：数据目录就在该根目录下的
-/// <c>SolarData</c>。测试与便携部署用这个形态，正式运行不传参数。
+/// 显式传入 <c>root</c> 或 <c>dataRoot</c> 时进入测试模式：数据目录隔离在该根目录下的
+/// <c>SolarData</c>（或指定目录），避免污染宿主机 <c>%APPDATA%\SolarLauncher</c>。
+/// 正式运行不传参数，登录凭证始终保存在 <c>%APPDATA%\SolarLauncher</c>，不与 exe 同目录存放。
 /// </para>
 /// </summary>
 public sealed class AppPaths
 {
-    private const string PortableDataName = "SolarData";
+    private const string TestDataName = "SolarData";
     private const string AppFolderName = "SolarLauncher";
 
     /// <summary>程序目录，如 <c>D:\Games\SolarLauncher</c>。</summary>
@@ -22,7 +23,7 @@ public sealed class AppPaths
 
     /// <summary>
     /// 配置文件、账户缓存、日志与下载缓存。
-    /// 默认 <c>%APPDATA%\SolarLauncher</c>；显式指定根目录时为根目录下的 <c>SolarData</c>。
+    /// 正式运行固定为 <c>%APPDATA%\SolarLauncher</c>；测试模式显式指定根目录时为根目录下的 <c>SolarData</c>。
     /// </summary>
     public string Data { get; }
 
@@ -39,13 +40,13 @@ public sealed class AppPaths
     /// <summary>DPAPI 加密保存的 MSAL OAuth Refresh Token 缓存。</summary>
     public string MsalCacheFile => Path.Combine(Data, "msal-cache.bin");
 
-    /// <summary>是否处于显式隔离目录模式（测试 / 便携 / 探针），不读取宿主机全局旧缓存。</summary>
-    public bool IsPortable { get; }
+    /// <summary>是否处于测试模式（显式隔离目录，用于单测与探针，不读取宿主机全局缓存）。</summary>
+    public bool IsTestMode { get; }
 
     public AppPaths(string? root = null, string? dataRoot = null)
     {
         Root = Path.GetFullPath(root ?? ResolveDefaultRoot());
-        IsPortable = root is not null || dataRoot is not null;
+        IsTestMode = root is not null || dataRoot is not null;
 
         if (dataRoot is not null)
         {
@@ -53,9 +54,9 @@ public sealed class AppPaths
             return;
         }
 
-        // 显式给了根目录 = 便携布局，数据也留在根目录下
+        // 显式给了根目录 = 测试模式隔离布局，避免测试污染宿主机 %APPDATA%
         Data = root is not null
-            ? Path.Combine(Root, PortableDataName)
+            ? Path.Combine(Root, TestDataName)
             : DefaultDataDirectory();
     }
 

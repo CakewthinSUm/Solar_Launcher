@@ -209,10 +209,10 @@ public sealed class SecurityAndRegressionTests : IDisposable
     [Fact]
     public void AppPathsConsolidatesCredentialFilesUnderDataDirectory()
     {
-        var portable = new AppPaths(_root);
-        Assert.True(portable.IsPortable);
-        Assert.Equal(Path.Combine(portable.Data, "msal-cache.bin"), portable.MsalCacheFile);
-        Assert.Equal(Path.Combine(portable.Data, "msa-accounts.json"), portable.MsaAccountsFile);
+        var testPaths = new AppPaths(_root);
+        Assert.True(testPaths.IsTestMode);
+        Assert.Equal(Path.Combine(testPaths.Data, "msal-cache.bin"), testPaths.MsalCacheFile);
+        Assert.Equal(Path.Combine(testPaths.Data, "msa-accounts.json"), testPaths.MsaAccountsFile);
     }
 
     public void Dispose()

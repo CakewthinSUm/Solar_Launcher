@@ -270,8 +270,8 @@ public sealed class MicrosoftAuthService(
             // 于是登录“成功”但下次启动找不到账户。先主动加载一次，进入已加载状态。
             handler.AccountManager.GetAccounts();
 
-            // 将 MSAL 令牌缓存收口到 paths.Data\msal-cache.bin，便携/测试实例不再污染宿主机；
-            // 正式模式下自动迁移旧的 %LOCALAPPDATA%\cmllib_msal_cache.txt，老用户无需重登。
+            // 将 MSAL 令牌缓存收口到 paths.Data\msal-cache.bin，测试模式实例不再污染宿主机；
+            // 正式运行时自动迁移旧的 %LOCALAPPDATA%\cmllib_msal_cache.txt，老用户无需重登。
             TryMigrateLegacyMsalCache();
             var cacheSettings = new MsalCacheSettings
             {
@@ -296,7 +296,7 @@ public sealed class MicrosoftAuthService(
 
     private void TryMigrateLegacyMsalCache()
     {
-        if (paths.IsPortable || File.Exists(paths.MsalCacheFile))
+        if (paths.IsTestMode || File.Exists(paths.MsalCacheFile))
         {
             return;
         }
