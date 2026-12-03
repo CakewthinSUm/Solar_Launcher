@@ -43,9 +43,7 @@
                         导入分两种：文件（zip / jar）和文件夹（解压后的资源包、光影包都合法）。
                         合成一个下拉按钮，避免工具栏在 800px 的最小窗口宽度下挤成一排。
                     -->
-                    <DropDownButton
-                        Content="导入"
-                        Style="{StaticResource AccentButtonStyle}">
+                    <DropDownButton Content="导入">
                         <DropDownButton.Flyout>
                             <MenuFlyout>
                                 <MenuFlyoutItem Click="ImportFiles_Click" Text="导入文件…" />

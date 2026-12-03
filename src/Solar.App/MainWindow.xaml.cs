@@ -189,6 +189,13 @@ public sealed partial class MainWindow : Window
         ContentFrame.GoBack();
     }
 
+    private bool _syncingNav;
+
+    /// <summary>供子页面（如主页 InfoBar 快捷操作）跳转并保持侧边栏同步。</summary>
+    public void NavigateToManage() => NavigateTo(typeof(VersionsPage), null);
+
+    public void NavigateToAccounts() => NavigateTo(typeof(AccountsPage), null);
+
     private void ContentFrame_Navigated(object sender, NavigationEventArgs e)
     {
         AppTitleBar.IsBackButtonEnabled = ContentFrame.CanGoBack;
@@ -196,6 +203,58 @@ public sealed partial class MainWindow : Window
         // 页面自己发起的导航（管理页里的分区栏）不经过 NavigateTo，
         // 这里同步一次参数，免得之后点侧边栏时把同一页误判成另一个分区。
         _currentParameter = e.Parameter;
+        SyncNavSelection(e.SourcePageType, e.Parameter);
+    }
+
+    private void SyncNavSelection(Type? pageType, object? parameter)
+    {
+        NavigationViewItem? target = pageType switch
+        {
+            var t when t == typeof(HomePage) => HomeNavItem,
+            var t when t == typeof(VersionsPage) || t == typeof(VersionSetupPage) || t == typeof(ContentPage) => ManageNavItem,
+            var t when t == typeof(AccountsPage) => AccountsNavItem,
+            var t when t == typeof(SettingsPage) => SettingsNavItem,
+            var t when t == typeof(DownloadPage) || t == typeof(VersionCreatePage) => MinecraftNavItem,
+            var t when t == typeof(AddonDownloadPage) || t == typeof(AddonProjectPage) =>
+                FindDownloadNavItem(parameter as string) ?? _lastDownloadItem,
+            _ => null,
+        };
+
+        if (target is null || ReferenceEquals(NavView.SelectedItem, target))
+        {
+            return;
+        }
+
+        _syncingNav = true;
+        try
+        {
+            if (DownloadNavItem.MenuItems.Contains(target))
+            {
+                _lastDownloadItem = target;
+                ExpandAndSelect(DownloadNavItem, target);
+            }
+            else
+            {
+                NavView.SelectedItem = target;
+            }
+        }
+        finally
+        {
+            _syncingNav = false;
+        }
+    }
+
+    private NavigationViewItem? FindDownloadNavItem(string? sectionKey)
+    {
+        if (string.IsNullOrWhiteSpace(sectionKey))
+        {
+            return null;
+        }
+
+        var expectedTag = "download-" + sectionKey;
+        return DownloadNavItem.MenuItems
+            .OfType<NavigationViewItem>()
+            .FirstOrDefault(i => string.Equals(i.Tag as string, expectedTag, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -248,6 +307,11 @@ public sealed partial class MainWindow : Window
 
     private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
+        if (_syncingNav)
+        {
+            return;
+        }
+
         if (args.IsSettingsSelected)
         {
             NavigateTo(typeof(SettingsPage), null);
@@ -256,6 +320,10 @@ public sealed partial class MainWindow : Window
         {
             switch (tag)
             {
+                case "settings":
+                    NavigateTo(typeof(SettingsPage), null);
+                    break;
+
                 case "accounts":
                     NavigateTo(typeof(AccountsPage), null);
                     break;
@@ -368,9 +436,16 @@ public sealed partial class MainWindow : Window
         {
             // 侧栏已经跳到用户点的那一项，页面却停在设置：把选中项拨回去，
             // 否则高亮的菜单项和实际显示的内容对不上。
-            // 选中设置项又会触发一次导航请求，由 TryDeferLeavingSettings 的
-            // targetPageType 判断放行，最终因页面没变而直接返回。
-            NavView.SelectedItem = NavView.SettingsItem;
+            _syncingNav = true;
+            try
+            {
+                NavView.SelectedItem = SettingsNavItem;
+            }
+            finally
+            {
+                _syncingNav = false;
+            }
+
             return;
         }
 

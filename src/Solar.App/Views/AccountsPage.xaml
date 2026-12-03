@@ -65,7 +65,7 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- 设备码：登录过程中展示 -->
+                <!-- 设备码：登录过程中展示，附带手动复制与重新打开验证页按钮 -->
                 <Border
                     Padding="16"
                     Background="{ThemeResource SystemFillColorAttentionBackgroundBrush}"
@@ -75,17 +75,23 @@
                         <TextBlock
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Text="在浏览器中打开下面的网址，输入此代码：" />
-                        <TextBlock
-                            FontFamily="Consolas"
-                            FontSize="28"
-                            FontWeight="SemiBold"
-                            IsTextSelectionEnabled="True"
-                            Text="{x:Bind ViewModel.DeviceCode, Mode=OneWay}" />
-                        <TextBlock
-                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                            IsTextSelectionEnabled="True"
-                            Text="{x:Bind ViewModel.DeviceCodeUri, Mode=OneWay}"
-                            TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock
+                                VerticalAlignment="Center"
+                                FontFamily="Consolas"
+                                FontSize="28"
+                                FontWeight="SemiBold"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind ViewModel.DeviceCode, Mode=OneWay}" />
+                            <Button
+                                VerticalAlignment="Center"
+                                Command="{x:Bind ViewModel.CopyDeviceCodeCommand}"
+                                Content="复制代码" />
+                        </StackPanel>
+                        <HyperlinkButton
+                            Padding="0"
+                            Command="{x:Bind ViewModel.OpenVerificationPageCommand}"
+                            Content="{x:Bind ViewModel.DeviceCodeUri, Mode=OneWay}" />
                     </StackPanel>
                 </Border>
 
@@ -109,24 +115,29 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <InfoBar
-                Grid.Row="0"
-                IsClosable="True"
-                IsOpen="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
-                Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                Severity="Success" />
-            <InfoBar
-                Grid.Row="0"
-                IsClosable="True"
-                IsOpen="{x:Bind ViewModel.HasErrorMessage, Mode=OneWay}"
-                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                Severity="Error" />
+            <StackPanel Grid.Row="0" Spacing="8">
+                <InfoBar
+                    IsClosable="True"
+                    IsOpen="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                    Severity="Success" />
+                <InfoBar
+                    IsClosable="True"
+                    IsOpen="{x:Bind ViewModel.HasErrorMessage, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                    Severity="Error" />
+            </StackPanel>
 
             <ListView
                 Grid.Row="1"
                 ItemsSource="{x:Bind ViewModel.Accounts, Mode=OneWay}"
                 SelectedItem="{x:Bind ViewModel.SelectedAccount, Mode=TwoWay}"
                 SelectionMode="Single">
+                <ListView.ItemContainerStyle>
+                    <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="models:GameAccount">
                         <Grid ColumnSpacing="12" Padding="0,8">

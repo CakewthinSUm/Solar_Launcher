@@ -11,17 +11,20 @@
     mc:Ignorable="d">
 
     <Grid>
-        <ScrollViewer>
-            <StackPanel
-                Padding="{StaticResource SolarPagePadding}"
-                Spacing="{StaticResource SolarSectionSpacing}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-                <!-- 标题与返回 -->
+        <ScrollViewer Grid.Row="0">
+            <StackPanel
+                MaxWidth="1000"
+                HorizontalAlignment="Stretch"
+                Padding="{StaticResource SolarPagePadding}"
+                Spacing="24">
+
+                <!-- 标题（返回统一由 TitleBar 返回键承担，与版本设置 / 模组详情页保持一致） -->
                 <StackPanel Spacing="4">
-                    <Button
-                        HorizontalAlignment="Left"
-                        Command="{x:Bind ViewModel.BackCommand}"
-                        Content="← 返回" />
                     <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="创建版本" />
                     <TextBlock
                         Style="{StaticResource BodyTextBlockStyle}"
@@ -46,6 +49,7 @@
 
                             <ComboBox
                                 Grid.Column="0"
+                                HorizontalAlignment="Stretch"
                                 Header="游戏版本"
                                 DisplayMemberPath="Id"
                                 ItemsSource="{x:Bind ViewModel.Versions, Mode=OneWay}"
@@ -62,12 +66,13 @@
                                     Text="版本名称" />
                                 <Grid>
                                     <TextBox
+                                        AutomationProperties.Name="版本名称"
                                         PlaceholderText="留空则按所选组件自动命名"
                                         Text="{x:Bind ViewModel.VersionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                     <Border
                                         BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
                                         BorderThickness="2"
-                                        CornerRadius="4"
+                                        CornerRadius="{StaticResource ControlCornerRadius}"
                                         IsHitTestVisible="False"
                                         Visibility="{x:Bind ViewModel.HasNameConflict, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                                 </Grid>
@@ -82,15 +87,18 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 组件卡片：与 PCL 的「选择组件」屏一致，每张卡展开后选版本 -->
-                <StackPanel Spacing="8">
-                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="组件" />
+                <!-- 组件卡片：遵循 Windows 11 设置卡片 4epx 紧间距 -->
+                <StackPanel Spacing="4">
+                    <TextBlock
+                        Margin="0,0,0,6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="组件" />
 
                     <ItemsControl ItemsSource="{x:Bind ViewModel.Cards, Mode=OneWay}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:ComponentCardViewModel">
                                 <Expander
-                                    Margin="0,0,0,8"
+                                    Margin="0,0,0,4"
                                     HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Stretch"
                                     IsEnabled="{x:Bind IsEnabled, Mode=OneWay}">
@@ -213,50 +221,56 @@
                     IsOpen="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
                     Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
                     Severity="Success" />
-
-                <!-- 底部留白：高度 = 按钮高度 + 下边距，滚到底时内容不会被悬浮按钮挡住 -->
-                <Border Height="88" />
             </StackPanel>
         </ScrollViewer>
 
-        <!-- 下载进度与主按钮固定在右下角，滚动时始终可见 -->
-        <StackPanel
-            Margin="0,0,24,24"
-            HorizontalAlignment="Right"
-            VerticalAlignment="Bottom"
-            Spacing="8">
+        <!-- 底部固定操作栏：带独立背景表面与顶部分割线，不再漂浮遮挡组件卡片 -->
+        <Border
+            Grid.Row="1"
+            Padding="24,12"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0">
+            <Grid MaxWidth="1000" HorizontalAlignment="Stretch" ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-            <StackPanel
-                Width="420"
-                Spacing="4"
-                Visibility="{x:Bind ViewModel.IsCreating, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                <ProgressBar Maximum="1" Value="{x:Bind ViewModel.CreateProgress, Mode=OneWay}" />
-                <TextBlock
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="{x:Bind ViewModel.CreateStatus, Mode=OneWay}"
-                    TextTrimming="CharacterEllipsis" />
-            </StackPanel>
+                <StackPanel
+                    Grid.Column="0"
+                    VerticalAlignment="Center"
+                    Spacing="4"
+                    Visibility="{x:Bind ViewModel.IsCreating, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                    <ProgressBar Maximum="1" Value="{x:Bind ViewModel.CreateProgress, Mode=OneWay}" />
+                    <TextBlock
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind ViewModel.CreateStatus, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
 
-            <StackPanel
-                HorizontalAlignment="Right"
-                Orientation="Horizontal"
-                Spacing="8">
-                <Button
-                    Command="{x:Bind ViewModel.CancelCreateCommand}"
-                    Content="取消"
-                    Visibility="{x:Bind ViewModel.IsCreating, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                <Button
-                    MinWidth="180"
-                    Command="{x:Bind ViewModel.CreateCommand}"
-                    IsEnabled="{x:Bind ViewModel.CanCreate, Mode=OneWay}"
-                    Style="{StaticResource AccentButtonStyle}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon FontSize="16" Glyph="&#xE896;" />
-                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="开始下载" />
-                    </StackPanel>
-                </Button>
-            </StackPanel>
-        </StackPanel>
+                <StackPanel
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <Button
+                        Command="{x:Bind ViewModel.CancelCreateCommand}"
+                        Content="取消"
+                        Visibility="{x:Bind ViewModel.IsCreating, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                    <Button
+                        MinWidth="160"
+                        Command="{x:Bind ViewModel.CreateCommand}"
+                        IsEnabled="{x:Bind ViewModel.CanCreate, Mode=OneWay}"
+                        Style="{StaticResource AccentButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontSize="16" Glyph="&#xE896;" />
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="开始下载" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </views:PageBase>

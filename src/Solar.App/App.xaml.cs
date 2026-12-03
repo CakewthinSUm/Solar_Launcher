@@ -26,23 +26,31 @@ public partial class App : Application
         InitializeComponent();
         Services = ConfigureServices();
 
-        // 未捕获异常写入日志目录，便于排查启动期 XAML 问题
-        UnhandledException += (_, e) =>
+        // 未捕获异常（含 UI 线程、后台线程与未观察 Task）写入日志目录，便于排查问题
+        UnhandledException += (_, e) => LogCrash("UI UnhandledException", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCrash("AppDomain UnhandledException", e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) =>
         {
-            try
-            {
-                // 用真实的日志目录：单文件发布时 AppContext.BaseDirectory 是临时解压目录
-                var logDirectory = Services.GetRequiredService<AppPaths>().Logs;
-                Directory.CreateDirectory(logDirectory);
-                File.AppendAllText(
-                    Path.Combine(logDirectory, "crash.log"),
-                    $"[{DateTimeOffset.Now:O}] {e.Exception}\n\n");
-            }
-            catch
-            {
-                // 记录失败时不影响原有崩溃流程
-            }
+            LogCrash("UnobservedTaskException", e.Exception);
+            e.SetObserved();
         };
+    }
+
+    private static void LogCrash(string source, object? exception)
+    {
+        try
+        {
+            // 用真实的日志目录：单文件发布时 AppContext.BaseDirectory 是临时解压目录
+            var logDirectory = Services.GetRequiredService<AppPaths>().Logs;
+            Directory.CreateDirectory(logDirectory);
+            File.AppendAllText(
+                Path.Combine(logDirectory, "crash.log"),
+                $"[{DateTimeOffset.Now:O}] [{source}] {exception}\n\n");
+        }
+        catch
+        {
+            // 记录失败时不影响原有崩溃流程
+        }
     }
 
     private static IServiceProvider ConfigureServices()

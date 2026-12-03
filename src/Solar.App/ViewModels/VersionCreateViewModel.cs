@@ -167,8 +167,15 @@ public sealed partial class VersionCreateViewModel : ViewModelBase
 
         if (Version is not null)
         {
+            var versionChanged = !string.Equals(MinecraftVersion, Version.Id, StringComparison.Ordinal);
             MinecraftVersion = Version.Id;
             VersionSubtitle = BuildSubtitle(Version);
+            OnPropertyChanged(nameof(EffectiveGameDirectory));
+
+            if (versionChanged)
+            {
+                ResetComponentSelections();
+            }
 
             // 下拉框停在当前版本上，用户也能在页面里换。
             // 先把传进来的这个放进去，列表还没拉过时也不至于显示空白。
@@ -243,19 +250,37 @@ public sealed partial class VersionCreateViewModel : ViewModelBase
         Version = value;
         MinecraftVersion = value.Id;
         VersionSubtitle = BuildSubtitle(value);
+        OnPropertyChanged(nameof(EffectiveGameDirectory));
 
-        // 换了版本，之前选的组件可能不再适用，清空后重来
-        foreach (var card in Cards)
-        {
-            card.Clear();
-            card.Options.Clear();
-            card.LoadError = null;
-        }
-
-        Selection = new ComponentSelection();
-        VersionName = "";
+        ResetComponentSelections();
 
         _ = LoadAsync();
+    }
+
+    private void ResetComponentSelections()
+    {
+        // 换了版本，之前选的组件可能不再适用，清空后重来
+        _suppressRefresh = true;
+        try
+        {
+            foreach (var card in Cards)
+            {
+                card.Clear();
+                card.Options.Clear();
+                card.LoadError = null;
+            }
+
+            Selection = new ComponentSelection();
+            VersionName = "";
+            _autoName = true;
+            _isolationTouched = false;
+            ErrorMessage = null;
+            StatusMessage = null;
+        }
+        finally
+        {
+            _suppressRefresh = false;
+        }
     }
 
     private static string BuildSubtitle(VersionSummary? version, string? fallback = null)
@@ -363,7 +388,18 @@ public sealed partial class VersionCreateViewModel : ViewModelBase
             return;
         }
 
-        await OnCardSelectionChangedAsync(card);
+        try
+        {
+            await OnCardSelectionChangedAsync(card);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "刷新组件联动失败: {Card}", card.Title);
+            ErrorMessage = ex.Message;
+        }
     }
 
     private void ApplyIsolationDefault()
@@ -878,6 +914,11 @@ public sealed partial class VersionCreateViewModel : ViewModelBase
 
             var progress = new Progress<VersionCreateProgress>(p =>
             {
+                if (!IsCreating)
+                {
+                    return;
+                }
+
                 CreateStatus = p.Message;
                 if (p.Ratio > 0)
                 {
@@ -931,7 +972,7 @@ public sealed partial class VersionCreateViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private void CancelCreate() => _createCts?.Cancel();
+    private void CancelCreate() => TryCancel(_createCts);
 
     /// <summary>卡片「清除」按钮：只清这一张卡。</summary>
     [RelayCommand]
@@ -999,7 +1040,18 @@ public sealed partial class VersionCreateViewModel : ViewModelBase
     /// <summary>供页面在离开时取消进行中的请求。</summary>
     public void CancelPending()
     {
-        _loadCts?.Cancel();
-        _createCts?.Cancel();
+        TryCancel(_loadCts);
+        TryCancel(_createCts);
+    }
+
+    private static void TryCancel(CancellationTokenSource? cts)
+    {
+        try
+        {
+            cts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 }

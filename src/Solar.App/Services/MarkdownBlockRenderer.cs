@@ -62,7 +62,8 @@ public static class MarkdownBlockRenderer
     {
         switch (span.Kind)
         {
-            case MarkdownSpanKind.Link when Uri.TryCreate(span.Url, UriKind.Absolute, out var uri):
+            case MarkdownSpanKind.Link when Uri.TryCreate(span.Url, UriKind.Absolute, out var uri)
+                                             && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps):
             {
                 var link = new Hyperlink { NavigateUri = uri };
                 link.Inlines.Add(new Run { Text = span.Text });
@@ -95,10 +96,11 @@ public static class MarkdownBlockRenderer
                     run.FontStyle = FontStyle.Italic;
                 }
 
-                // 标题块整段加粗：MarkdownLite 丢掉了标题层级，这里统一按小标题处理
+                // 标题块整段加粗并略微放大，拉开与正文的视觉层级
                 if (blockKind == MarkdownBlockKind.Heading)
                 {
                     run.FontWeight = FontWeights.SemiBold;
+                    run.FontSize = 16;
                 }
 
                 return run;

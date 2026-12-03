@@ -141,29 +141,37 @@
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
 
-                                                        <!-- 版本图标：自定义过就用图片，否则显示默认的文件夹图标 -->
-                                                        <Border
+                                                        <!-- 版本图标：Border.Background + ImageBrush 才能按 CornerRadius 裁剪圆角 -->
+                                                        <Grid
                                                             Grid.Column="0"
                                                             Width="36"
                                                             Height="36"
-                                                            VerticalAlignment="Center"
-                                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                            CornerRadius="6">
-                                                            <Grid>
+                                                            VerticalAlignment="Center">
+                                                            <Border
+                                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                                CornerRadius="6"
+                                                                Visibility="{x:Bind HasIcon, Converter={StaticResource CollapsedWhenTrue}}">
                                                                 <FontIcon
                                                                     FontSize="18"
                                                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                    Glyph="&#xE8B7;"
-                                                                    Visibility="{x:Bind HasIcon, Converter={StaticResource CollapsedWhenTrue}}" />
-                                                                <Image
-                                                                    Source="{x:Bind IconPath, Converter={StaticResource PathToImageSource}}"
-                                                                    Stretch="UniformToFill"
-                                                                    Visibility="{x:Bind HasIcon, Converter={StaticResource VisibleWhenTrue}}" />
-                                                            </Grid>
-                                                        </Border>
+                                                                    Glyph="&#xE8B7;" />
+                                                            </Border>
+                                                            <Border
+                                                                CornerRadius="6"
+                                                                Visibility="{x:Bind HasIcon, Converter={StaticResource VisibleWhenTrue}}">
+                                                                <Border.Background>
+                                                                    <ImageBrush
+                                                                        ImageSource="{x:Bind IconPath, Converter={StaticResource PathToImageSource}}"
+                                                                        Stretch="UniformToFill" />
+                                                                </Border.Background>
+                                                            </Border>
+                                                        </Grid>
 
                                                         <StackPanel Grid.Column="1" Spacing="2">
-                                                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Name}" />
+                                                            <TextBlock
+                                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                Text="{x:Bind Name}"
+                                                                TextTrimming="CharacterEllipsis" />
                                                             <TextBlock
                                                                 Style="{StaticResource CaptionTextBlockStyle}"
                                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}">

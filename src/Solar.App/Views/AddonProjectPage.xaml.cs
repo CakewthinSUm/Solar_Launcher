@@ -12,6 +12,8 @@ public sealed partial class AddonProjectPage : PageBase
     {
     }
 
+    private bool _isDialogOpen;
+
     public AddonProjectPage(AddonProjectViewModel viewModel)
     {
         ViewModel = viewModel;
@@ -21,6 +23,7 @@ public sealed partial class AddonProjectPage : PageBase
         // 页面被 NavigationCacheMode 缓存复用，订阅放在构造函数里而不是 OnNavigatedTo，
         // 否则每次进入都会多挂一个处理器
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+        ActualThemeChanged += (_, _) => RenderBody();
         RenderBody();
     }
 
@@ -48,28 +51,45 @@ public sealed partial class AddonProjectPage : PageBase
 
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
-        // 整合包走另一条流程：它不装进已有版本，而是创建一个新版本
-        if (ViewModel.GetModpackRequest() is { } modpack)
-        {
-            await InstallModpackAsync(modpack.Version);
-            return;
-        }
-
-        if (ViewModel.GetInstallRequest() is not { } request)
+        if (_isDialogOpen)
         {
             return;
         }
 
-        var dialog = new AddonInstallDialog(request.Project, request.Version, request.GameVersion);
-
-        // 对话框在安装完成后自己 Hide()，返回值不一定是 Primary，以 Result 为准
-        await dialog.ShowAsync();
-
-        if (dialog.Result is { } result)
+        _isDialogOpen = true;
+        try
         {
-            ViewModel.StatusMessage = result.Installed == 0
-                ? "没有安装任何文件。"
-                : $"已安装 {result.Installed} 个文件" + (result.Skipped > 0 ? $"，跳过 {result.Skipped} 个已存在的文件" : "");
+            // 整合包走另一条流程：它不装进已有版本，而是创建一个新版本
+            if (ViewModel.GetModpackRequest() is { } modpack)
+            {
+                await InstallModpackAsync(modpack.Version);
+                return;
+            }
+
+            if (ViewModel.GetInstallRequest() is not { } request)
+            {
+                return;
+            }
+
+            var dialog = new AddonInstallDialog(request.Project, request.Version, request.GameVersion);
+
+            // 对话框在安装完成后自己 Hide()，返回值不一定是 Primary，以 Result 为准
+            await dialog.ShowAsync();
+
+            if (dialog.Result is { } result)
+            {
+                ViewModel.StatusMessage = result.Installed == 0
+                    ? "没有安装任何文件。"
+                    : $"已安装 {result.Installed} 个文件" + (result.Skipped > 0 ? $"，跳过 {result.Skipped} 个已存在的文件" : "");
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            ViewModel.ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            _isDialogOpen = false;
         }
     }
 

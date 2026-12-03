@@ -10,6 +10,45 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="SolarLaunchButtonBackgroundBrush" Color="{ThemeResource SystemFillColorSuccess}" />
+                    <SolidColorBrush
+                        x:Key="SolarLaunchButtonBackgroundPointerOverBrush"
+                        Color="{ThemeResource SystemFillColorSuccess}"
+                        Opacity="0.9" />
+                    <SolidColorBrush
+                        x:Key="SolarLaunchButtonBackgroundPressedBrush"
+                        Color="{ThemeResource SystemFillColorSuccess}"
+                        Opacity="0.8" />
+                    <SolidColorBrush
+                        x:Key="SolarLaunchButtonBackgroundDisabledBrush"
+                        Color="{ThemeResource SystemFillColorSuccess}"
+                        Opacity="0.35" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="SolarLaunchButtonBackgroundBrush" Color="{ThemeResource SystemFillColorSuccess}" />
+                    <SolidColorBrush
+                        x:Key="SolarLaunchButtonBackgroundPointerOverBrush"
+                        Color="{ThemeResource SystemFillColorSuccess}"
+                        Opacity="0.9" />
+                    <SolidColorBrush
+                        x:Key="SolarLaunchButtonBackgroundPressedBrush"
+                        Color="{ThemeResource SystemFillColorSuccess}"
+                        Opacity="0.8" />
+                    <SolidColorBrush
+                        x:Key="SolarLaunchButtonBackgroundDisabledBrush"
+                        Color="{ThemeResource SystemFillColorSuccess}"
+                        Opacity="0.35" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="SolarLaunchButtonBackgroundBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="SolarLaunchButtonBackgroundPointerOverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="SolarLaunchButtonBackgroundPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="SolarLaunchButtonBackgroundDisabledBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <!--
                 通用值转换器放在应用级资源里，所有页面都能直接引用。
                 原先各页面在自己的 Page.Resources 里分别声明，漏声明一个就会在
@@ -49,40 +88,13 @@
             </Style>
 
             <!--
-                主页「启动游戏」按钮的主色。
-                Windows 不像 Material Design 3 那样提供一整套由种子色推导的动态色板，
-                但系统主题字典里有两类可以直接用的颜色：
-                  · 强调色（SystemAccentColor / AccentFillColor*）——跟随用户在「设置 → 个性化」里选的主题色
-                  · 系统语义色（SystemFillColorSuccess / Caution / Critical / Attention）——固定色相，随浅色/深色主题换明度
-                启动是「开始做一件事」，用系统语义色里的成功绿比强调色更醒目，
-                也和各页面其它强调色按钮（保存、登录）区分开。
-                这里不写死任何色值：Color 取 ThemeResource SystemFillColorSuccess，
-                主题切换时会跟着重新解析；悬停/按下沿用 WinUI 对强调色的做法，用降低不透明度表示。
-            -->
-            <SolidColorBrush x:Key="SolarLaunchButtonBackgroundBrush" Color="{ThemeResource SystemFillColorSuccess}" />
-            <SolidColorBrush
-                x:Key="SolarLaunchButtonBackgroundPointerOverBrush"
-                Color="{ThemeResource SystemFillColorSuccess}"
-                Opacity="0.9" />
-            <SolidColorBrush
-                x:Key="SolarLaunchButtonBackgroundPressedBrush"
-                Color="{ThemeResource SystemFillColorSuccess}"
-                Opacity="0.8" />
-            <SolidColorBrush
-                x:Key="SolarLaunchButtonBackgroundDisabledBrush"
-                Color="{ThemeResource SystemFillColorSuccess}"
-                Opacity="0.35" />
-
-            <!--
                 「启动游戏」是主页唯一的主动作，单独一套视觉状态。
                 模板与 AccentButtonStyle 相同，只把背景换成 SolarLaunchButtonBackground*
-                （App.xaml 里基于系统语义色定义），悬停/按下沿用 WinUI 强调色按钮的做法降低不透明度。
-                前景色用 TextOnAccentFillColorPrimaryBrush：深色主题下是黑字、浅色主题下是白字，
-                正好对应系统语义绿在两种主题里的明度，对比度始终够。
+                （App.xaml ThemeDictionaries 里基于系统语义色定义，支持实时浅色/深色/高对比度切换）。
             -->
             <Style x:Key="SolarLaunchButtonStyle" TargetType="Button">
                 <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
-                <Setter Property="Background" Value="{StaticResource SolarLaunchButtonBackgroundBrush}" />
+                <Setter Property="Background" Value="{ThemeResource SolarLaunchButtonBackgroundBrush}" />
                 <Setter Property="BackgroundSizing" Value="OuterBorderEdge" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
@@ -116,21 +128,21 @@
                                         <VisualState x:Name="PointerOver">
                                             <Storyboard>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource SolarLaunchButtonBackgroundPointerOverBrush}" />
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SolarLaunchButtonBackgroundPointerOverBrush}" />
                                                 </ObjectAnimationUsingKeyFrames>
                                             </Storyboard>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <Storyboard>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource SolarLaunchButtonBackgroundPressedBrush}" />
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SolarLaunchButtonBackgroundPressedBrush}" />
                                                 </ObjectAnimationUsingKeyFrames>
                                             </Storyboard>
                                         </VisualState>
                                         <VisualState x:Name="Disabled">
                                             <Storyboard>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource SolarLaunchButtonBackgroundDisabledBrush}" />
+                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SolarLaunchButtonBackgroundDisabledBrush}" />
                                                 </ObjectAnimationUsingKeyFrames>
                                                 <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
                                                     <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextOnAccentFillColorDisabledBrush}" />

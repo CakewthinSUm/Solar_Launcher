@@ -12,7 +12,7 @@
     PrimaryButtonText="{x:Bind ViewModel.InstallText, Mode=OneWay}"
     mc:Ignorable="d">
 
-    <StackPanel Width="520" Spacing="12">
+    <StackPanel Width="480" Spacing="12">
         <!-- 整合包声明的游戏版本与加载器 -->
         <StackPanel Spacing="2">
             <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind ViewModel.GameText, Mode=OneWay}" />
@@ -25,6 +25,7 @@
 
         <TextBox
             Header="版本名"
+            IsEnabled="{x:Bind ViewModel.IsBusyNow, Mode=OneWay, Converter={StaticResource InvertBool}}"
             PlaceholderText="新版本的名字"
             Text="{x:Bind ViewModel.VersionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 

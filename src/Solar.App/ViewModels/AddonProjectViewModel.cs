@@ -154,6 +154,8 @@ public sealed partial class AddonProjectViewModel : ViewModelBase
         _logger = logger;
     }
 
+    private int _detailRequest;
+
     public override Task OnNavigatedToAsync(object? parameter)
     {
         if (parameter is not AddonProjectRequest request)
@@ -163,6 +165,10 @@ public sealed partial class AddonProjectViewModel : ViewModelBase
         }
 
         _instance = request.GameVersion;
+        ErrorMessage = null;
+        StatusMessage = null;
+        Versions.Clear();
+        SelectedVersion = null;
         ApplyProject(request.Project);
 
         // 头部已经有内容了，详情与版本在后台补齐，不阻塞页面
@@ -218,9 +224,14 @@ public sealed partial class AddonProjectViewModel : ViewModelBase
 
     private async Task RefreshDetailAsync(ModProject project)
     {
+        var requestId = ++_detailRequest;
         try
         {
             var detail = await _catalog.GetProjectAsync(project.Source, project.Id);
+            if (requestId != _detailRequest)
+            {
+                return;
+            }
 
             // 详情接口的字段更全（正文、截图），但它可能缺作者，所以保留列表页那份作为兜底
             ApplyProject(project with

@@ -42,6 +42,8 @@ public interface IDialogService
 
 public sealed class DialogService : IDialogService
 {
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
     public async Task ShowMessageAsync(string title, string message)
     {
         var dialog = CreateDialog(title, message, "确定");
@@ -136,16 +138,29 @@ public sealed class DialogService : IDialogService
         XamlRoot = App.MainWindow?.Content?.XamlRoot,
     };
 
-    private static async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
+    private async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
+        await _gate.WaitAsync();
         try
         {
+            dialog.XamlRoot ??= App.MainWindow?.Content?.XamlRoot;
+            if (dialog.XamlRoot is null)
+            {
+                return ContentDialogResult.None;
+            }
+
             return await dialog.ShowAsync();
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidOperationException
+                                       or ArgumentException
+                                       or System.Runtime.InteropServices.COMException)
         {
-            // 已有对话框打开时 WinUI 会抛异常，忽略即可。
+            // 若页面直接弹了独立 ContentDialog 导致并发冲突，或窗口正在关闭，安全返回 None
             return ContentDialogResult.None;
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 }
