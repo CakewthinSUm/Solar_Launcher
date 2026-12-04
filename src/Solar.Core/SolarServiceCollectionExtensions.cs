@@ -29,6 +29,7 @@ public static class SolarServiceCollectionExtensions
         services.AddSingleton(paths);
         services.AddSingleton<ISettingsService, SettingsService>();
         services.AddSingleton<MinecraftPaths>();
+        services.AddSingleton<IMinecraftFolderService, MinecraftFolderService>();
         services.AddSingleton<IVersionRepository, VersionRepository>();
         services.AddSingleton<IContentManager, ContentManager>();
         services.AddSingleton<GameFileLocator>();

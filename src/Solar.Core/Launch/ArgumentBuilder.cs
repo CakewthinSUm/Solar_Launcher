@@ -46,6 +46,9 @@ public sealed class LaunchContext
     /// <summary>要传给游戏的分辨率；为空时由游戏自己决定。</summary>
     public (int Width, int Height)? Resolution { get; init; }
 
+    /// <summary>是否全屏启动。</summary>
+    public bool Fullscreen { get; init; }
+
     public string VersionType => Version.Detail.Type ?? "release";
 
     public RuleContext RuleContext { get; init; } = new();
@@ -82,6 +85,11 @@ public sealed class ArgumentBuilder
         if (!string.IsNullOrWhiteSpace(context.Settings.ExtraJvmArguments))
         {
             result.AddRange(SplitArguments(context.Settings.ExtraJvmArguments));
+        }
+
+        if (!string.IsNullOrWhiteSpace(context.Game.ExtraJvmArguments))
+        {
+            result.AddRange(SplitArguments(context.Game.ExtraJvmArguments));
         }
 
         AddGcArguments(result, context.JavaMajorVersion);
@@ -287,9 +295,19 @@ public sealed class ArgumentBuilder
             result.AddRange(["--width", resolution.Width.ToString(), "--height", resolution.Height.ToString()]);
         }
 
+        if (context.Fullscreen)
+        {
+            result.Add("--fullscreen");
+        }
+
         if (!string.IsNullOrWhiteSpace(context.Settings.ExtraGameArguments))
         {
             result.AddRange(SplitArguments(context.Settings.ExtraGameArguments));
+        }
+
+        if (!string.IsNullOrWhiteSpace(context.Game.ExtraGameArguments))
+        {
+            result.AddRange(SplitArguments(context.Game.ExtraGameArguments));
         }
 
         // 游戏参数里重复的键会让两条都失效（例如两个 --uuid），后者覆盖前者

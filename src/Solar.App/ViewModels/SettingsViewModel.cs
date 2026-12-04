@@ -13,6 +13,7 @@ namespace Solar.App.ViewModels;
 public sealed partial class SettingsViewModel : ViewModelBase
 {
     private readonly ISettingsService _settings;
+    private readonly IMinecraftFolderService _folders;
     private readonly IJavaDetector _javaDetector;
     private readonly IMemoryAllocationService _memory;
     private readonly IDialogService _dialogs;
@@ -53,6 +54,12 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private string _javaPath = "";
 
     [ObservableProperty]
+    private string _extraJvmArguments = "";
+
+    [ObservableProperty]
+    private string _extraGameArguments = "";
+
+    [ObservableProperty]
     private string _versionManifestUrl = "";
 
     [ObservableProperty]
@@ -89,6 +96,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     public SettingsViewModel(
         ISettingsService settings,
+        IMinecraftFolderService folders,
         IJavaDetector javaDetector,
         IMemoryAllocationService memory,
         IDialogService dialogs,
@@ -97,6 +105,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         ILogger<SettingsViewModel> logger)
     {
         _settings = settings;
+        _folders = folders;
         _javaDetector = javaDetector;
         _memory = memory;
         _dialogs = dialogs;
@@ -189,6 +198,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
                    || MemoryAllocator.Clamp(MaxMemoryMb) != saved.MaxMemoryMb
                    || MinecraftDirectoryChanged
                    || NullIfBlank(JavaPath) != saved.JavaPath
+                   || (NullIfBlank(ExtraJvmArguments) ?? "") != saved.ExtraJvmArguments
+                   || (NullIfBlank(ExtraGameArguments) ?? "") != saved.ExtraGameArguments
                    || NormalizedVersionManifestUrl != saved.VersionManifestUrl
                    || Math.Clamp(DownloadThreads, 1, 32) != saved.DownloadThreads
                    || NullIfBlank(DownloadMirrorUrl) != saved.DownloadMirrorUrl
@@ -235,6 +246,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         MemoryModeIndex = s.MemoryAllocationMode == MemoryAllocationMode.Manual ? 1 : 0;
         MaxMemoryMb = MemoryAllocator.Clamp(s.MaxMemoryMb);
         JavaPath = s.JavaPath ?? "";
+        ExtraJvmArguments = s.ExtraJvmArguments ?? "";
+        ExtraGameArguments = s.ExtraGameArguments ?? "";
         MinecraftDirectory = s.MinecraftDirectory ?? "";
         VersionManifestUrl = s.VersionManifestUrl;
         DownloadThreads = s.DownloadThreads;
@@ -274,9 +287,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
                 MemoryAllocator.MinimumMb,
                 MemoryAllocator.MaximumMb);
 
-            // 预览按共享游戏目录里的模组数量估算；版本开启隔离后用的是自己的目录，实际值可能不同
-            var mods = MemoryAllocationService.CountMods(
-                _paths.ResolveMinecraftDirectory(_settings.Current.MinecraftDirectory));
+            // 预览按当前激活 MC 文件夹的共享目录里的模组数量估算；版本开启隔离后用的是自己的目录，实际值可能不同
+            var activeRoot = _folders.ResolvePath(_folders.GetActiveFolder());
+            var mods = MemoryAllocationService.CountMods(activeRoot);
             var recommended = MemoryAllocator.Recommend(info.TotalMb, info.AvailableMb, mods);
             AutoMemoryPreview = $"当前会分配 {FormatMb(recommended)}（按共享游戏目录里的 {mods} 个模组估算）";
         }
@@ -293,6 +306,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     public override async Task OnNavigatedToAsync(object? parameter)
     {
         await _settings.LoadAsync();
+        var activeFolder = _folders.GetActiveFolder();
+        _settings.Current.MinecraftDirectory = string.IsNullOrEmpty(activeFolder.Path) ? null : activeFolder.Path;
         LoadFromSettings();
         RefreshMemoryInfo();
         await DetectJavaAsync();
@@ -471,12 +486,15 @@ public sealed partial class SettingsViewModel : ViewModelBase
             return false;
         }
 
+        var directoryChanged = MinecraftDirectoryChanged;
         var s = _settings.Current;
         var previous = (
             s.MemoryAllocationMode,
             s.MaxMemoryMb,
             s.MinecraftDirectory,
             s.JavaPath,
+            s.ExtraJvmArguments,
+            s.ExtraGameArguments,
             s.VersionManifestUrl,
             s.DownloadThreads,
             s.DownloadMirrorUrl,
@@ -491,6 +509,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         s.MaxMemoryMb = MemoryAllocator.Clamp(MaxMemoryMb);
         s.MinecraftDirectory = minecraftDirectory;
         s.JavaPath = NullIfBlank(JavaPath);
+        s.ExtraJvmArguments = NullIfBlank(ExtraJvmArguments) ?? "";
+        s.ExtraGameArguments = NullIfBlank(ExtraGameArguments) ?? "";
         s.VersionManifestUrl = NormalizedVersionManifestUrl;
         s.DownloadThreads = Math.Clamp(DownloadThreads, 1, 32);
         s.DownloadMirrorUrl = NullIfBlank(DownloadMirrorUrl);
@@ -510,6 +530,10 @@ public sealed partial class SettingsViewModel : ViewModelBase
         try
         {
             await _settings.SaveAsync();
+            if (directoryChanged)
+            {
+                await _folders.UpdateActiveFolderPathAsync(minecraftDirectory);
+            }
 
             if (modSourceChanged)
             {
@@ -526,6 +550,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.MaxMemoryMb = previous.MaxMemoryMb;
             s.MinecraftDirectory = previous.MinecraftDirectory;
             s.JavaPath = previous.JavaPath;
+            s.ExtraJvmArguments = previous.ExtraJvmArguments;
+            s.ExtraGameArguments = previous.ExtraGameArguments;
             s.VersionManifestUrl = previous.VersionManifestUrl;
             s.DownloadThreads = previous.DownloadThreads;
             s.DownloadMirrorUrl = previous.DownloadMirrorUrl;

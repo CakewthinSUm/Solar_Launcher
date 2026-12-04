@@ -12,11 +12,17 @@ public sealed class LauncherSettings
     public int MaxMemoryMb { get; set; } = 4096;
 
     /// <summary>
-    /// 游戏目录（.minecraft）。所有版本共用其中的存档、模组与配置。
+    /// 当前激活的游戏目录（.minecraft）。所有未隔离版本共用其中的存档、模组与配置。
     /// 留空表示使用程序目录下的 .minecraft；空值才能保持便携性，
     /// 所以填成默认值时也按空值保存。
     /// </summary>
     public string? MinecraftDirectory { get; set; }
+
+    /// <summary>已登记的 MC 文件夹列表（多文件夹切换，对应 PCL 的 McFolderList）。</summary>
+    public List<Paths.MinecraftFolder> MinecraftFolders { get; set; } = [];
+
+    /// <summary>当前激活的 MC 文件夹 Id；为空时回退到列表第一项。</summary>
+    public string? ActiveFolderId { get; set; }
 
     /// <summary>自定义 Java 路径；为空时自动探测。</summary>
     public string? JavaPath { get; set; }

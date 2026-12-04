@@ -7,22 +7,19 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:views="using:Solar.App.Views"
     xmlns:controls="using:Solar.App.Views.Controls"
-    xmlns:content="using:Solar.Core.Content"
+    xmlns:vm="using:Solar.App.ViewModels"
     mc:Ignorable="d">
 
-    <!--
-        Mods / 资源包 / 光影共用这一页，分区由页面顶部的分区栏决定；
-        侧边栏「管理」只保留一个入口，版本分区在 VersionsPage，两边用同一条栏互相切换。
-    -->
-    <!-- 底部不留内边距，列表铺到窗口下边缘；留白由列表自己的 Padding 给 -->
-    <Grid Padding="24,16,24,0" RowSpacing="16">
+    <!-- 底部不留内边距，列表铺到窗口下边缘；ListView 自己滚动，绝不外包 ScrollViewer -->
+    <Grid Padding="24,16,24,0" RowSpacing="12">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 分区栏兼任页面标题 -->
+        <!-- 顶部分区栏（与「版本」同级） -->
         <StackPanel Grid.Row="0" Spacing="4">
             <controls:ManageSectionBar x:Name="SectionBar" SectionSelected="SectionBar_SectionSelected" />
             <TextBlock
@@ -32,71 +29,145 @@
                 TextWrapping="Wrap" />
         </StackPanel>
 
-        <!-- 操作 -->
+        <!-- 当前版本快速切换条 -->
         <Border Grid.Row="1" Style="{StaticResource SolarCardStyle}">
-            <StackPanel Spacing="12">
-                <StackPanel
-                    HorizontalAlignment="Right"
-                    Orientation="Horizontal"
-                    Spacing="12">
-                    <!--
-                        导入分两种：文件（zip / jar）和文件夹（解压后的资源包、光影包都合法）。
-                        合成一个下拉按钮，避免工具栏在 800px 的最小窗口宽度下挤成一排。
-                    -->
-                    <DropDownButton Content="导入">
-                        <DropDownButton.Flyout>
-                            <MenuFlyout>
-                                <MenuFlyoutItem Click="ImportFiles_Click" Text="导入文件…" />
-                                <MenuFlyoutItem Click="ImportFolder_Click" Text="导入文件夹…" />
-                            </MenuFlyout>
-                        </DropDownButton.Flyout>
-                    </DropDownButton>
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-                    <Button
-                        Command="{x:Bind ViewModel.OpenFolderCommand}"
-                        Content="打开文件夹" />
-
-                    <Button
-                        Command="{x:Bind ViewModel.LoadCommand}"
-                        Content="刷新" />
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="当前版本" />
+                    <TextBlock
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind ViewModel.ActiveFolderName, Mode=OneWay}" />
                 </StackPanel>
 
-                <!-- 实际目录：用户可以照着这个路径手动放文件 -->
-                <TextBlock
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    IsTextSelectionEnabled="True"
-                    Text="{x:Bind ViewModel.ContentDirectory, Mode=OneWay}"
-                    TextWrapping="Wrap"
-                    Visibility="{x:Bind ViewModel.ContentDirectory, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
-            </StackPanel>
+                <ComboBox
+                    Grid.Column="1"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="当前版本"
+                    DisplayMemberPath="Name"
+                    ItemsSource="{x:Bind ViewModel.Versions, Mode=OneWay}"
+                    PlaceholderText="还没有版本"
+                    SelectedItem="{x:Bind ViewModel.ActiveVersion, Mode=TwoWay}" />
+
+                <Border
+                    Grid.Column="2"
+                    Padding="10,4"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                    CornerRadius="4"
+                    Visibility="{x:Bind ViewModel.HasActiveVersion, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                    <TextBlock
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind ViewModel.IsolationBadgeText, Mode=OneWay}" />
+                </Border>
+
+                <Button
+                    Grid.Column="3"
+                    VerticalAlignment="Center"
+                    Click="VersionSettings_Click"
+                    Content="版本设置"
+                    IsEnabled="{x:Bind ViewModel.HasActiveVersion, Mode=OneWay}" />
+            </Grid>
         </Border>
 
+        <!-- 状态提示 + 工具栏 -->
+        <StackPanel Grid.Row="2" Spacing="8">
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasNoVersions, Mode=OneWay}"
+                Message="当前 MC 文件夹还没有版本。请先到「管理 → 版本」创建一个版本。"
+                Severity="Warning">
+                <InfoBar.ActionButton>
+                    <Button Click="GoToVersions_Click" Content="去创建版本" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.ShowSharedContentNotice, Mode=OneWay}"
+                Message="当前版本未开启「版本隔离」，这里读写的是 MC 文件夹根下的共享目录，修改会影响所有未隔离版本。"
+                Severity="Warning" />
+
+            <Border Style="{StaticResource SolarCardStyle}">
+                <StackPanel Spacing="10">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBox
+                            Grid.Column="0"
+                            AutomationProperties.Name="搜索内容"
+                            PlaceholderText="筛选名称…"
+                            Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                        <Button
+                            Grid.Column="1"
+                            Click="ImportFiles_Click"
+                            Content="导入文件…"
+                            Visibility="{x:Bind ViewModel.CanImportFiles, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+
+                        <Button
+                            Grid.Column="2"
+                            Click="ImportFolder_Click"
+                            Content="导入文件夹…"
+                            Visibility="{x:Bind ViewModel.CanImportFolder, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+
+                        <Button
+                            Grid.Column="3"
+                            Command="{x:Bind ViewModel.OpenFolderCommand}"
+                            Content="打开文件夹"
+                            IsEnabled="{x:Bind ViewModel.HasActiveVersion, Mode=OneWay}" />
+
+                        <Button
+                            Grid.Column="4"
+                            Command="{x:Bind ViewModel.LoadCommand}"
+                            Content="刷新"
+                            IsEnabled="{x:Bind ViewModel.HasActiveVersion, Mode=OneWay}" />
+                    </Grid>
+
+                    <TextBlock
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        FontFamily="Consolas"
+                        IsTextSelectionEnabled="True"
+                        Text="{x:Bind ViewModel.ContentDirectory, Mode=OneWay}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind ViewModel.ContentDirectory, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
+                </StackPanel>
+            </Border>
+
+            <InfoBar
+                Closed="StatusInfoBar_Closed"
+                IsClosable="True"
+                IsOpen="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
+                Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                Severity="Success" />
+            <InfoBar
+                Closed="ErrorInfoBar_Closed"
+                IsClosable="True"
+                IsOpen="{x:Bind ViewModel.HasErrorMessage, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                Severity="Error" />
+        </StackPanel>
+
         <!-- 内容列表 -->
-        <Grid Grid.Row="2" RowSpacing="12">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-
-            <StackPanel Grid.Row="0" Spacing="8">
-                <InfoBar
-                    IsClosable="True"
-                    IsOpen="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
-                    Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                    Severity="Success" />
-                <InfoBar
-                    IsClosable="True"
-                    IsOpen="{x:Bind ViewModel.HasErrorMessage, Mode=OneWay}"
-                    Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                    Severity="Error" />
-            </StackPanel>
-
+        <Grid Grid.Row="3">
             <ListView
-                Grid.Row="1"
-                ItemsSource="{x:Bind ViewModel.Packs, Mode=OneWay}"
+                ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
                 Padding="0,0,0,16"
-                SelectedItem="{x:Bind ViewModel.SelectedPack, Mode=TwoWay}"
                 SelectionMode="Single">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
@@ -105,30 +176,47 @@
                     </Style>
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="content:ContentPack">
+                    <DataTemplate x:DataType="vm:ContentListItemViewModel">
                         <Grid ColumnSpacing="12" Padding="0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Grid.Column="0" Spacing="2">
-                                <TextBlock
-                                    Style="{StaticResource BodyStrongTextBlockStyle}"
-                                    Text="{x:Bind Name}"
-                                    TextTrimming="CharacterEllipsis" />
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        Text="{x:Bind DisplayName, Mode=OneWay}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <Border
+                                        Padding="6,1"
+                                        VerticalAlignment="Center"
+                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                        CornerRadius="4"
+                                        Visibility="{x:Bind IsDisabled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                        <TextBlock
+                                            FontSize="11"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="已禁用" />
+                                    </Border>
+                                </StackPanel>
                                 <TextBlock
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Text="{x:Bind MetaText}" />
+                                    Text="{x:Bind MetaText, Mode=OneWay}" />
                             </StackPanel>
 
-                            <!-- 列表项内的操作按钮，点击由页面代码转发给 ViewModel -->
                             <StackPanel
                                 Grid.Column="1"
                                 VerticalAlignment="Center"
                                 Orientation="Horizontal"
                                 Spacing="8">
+                                <Button
+                                    Click="TogglePackEnabled_Click"
+                                    Content="{x:Bind ToggleButtonText, Mode=OneWay}"
+                                    Visibility="{x:Bind CanToggle, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                                 <Button Click="Reveal_Click" Content="定位" />
                                 <Button Click="Delete_Click" Content="删除" />
                             </StackPanel>
@@ -137,9 +225,7 @@
                 </ListView.ItemTemplate>
             </ListView>
 
-            <!-- 空状态：文件夹为空 -->
             <StackPanel
-                Grid.Row="1"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 Spacing="4"

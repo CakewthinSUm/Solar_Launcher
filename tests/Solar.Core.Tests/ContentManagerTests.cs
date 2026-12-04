@@ -208,6 +208,70 @@ public sealed class ContentManagerTests : IDisposable
         Assert.Equal("keep-me", ReadFile(target));
     }
 
+    [Fact]
+    public async Task IsolatedVersionDirectoryIsSeparateFromSharedRoot()
+    {
+        var instanceDir = Path.Combine(_paths.DefaultMinecraft, "versions", "1.21.4-fabric");
+        var source = Path.Combine(_root, "download", "sodium.jar");
+        WriteFile(source, "mod");
+
+        await _content.ImportAsync(ContentKind.Mods, instanceDir, source, overwrite: false);
+
+        Assert.Single(_content.List(ContentKind.Mods, instanceDir));
+        Assert.Empty(_content.List(ContentKind.Mods));
+    }
+
+    [Fact]
+    public void SetEnabledTogglesDisabledSuffixAndRejectsConflicts()
+    {
+        var instanceDir = Path.Combine(_paths.DefaultMinecraft, "versions", "1.21.4-fabric");
+        var modPath = Path.Combine(_content.GetContentDirectory(ContentKind.Mods, instanceDir), "lithium.jar");
+        WriteFile(modPath, "jar");
+
+        var item = Assert.Single(_content.List(ContentKind.Mods, instanceDir));
+        Assert.True(item.IsEnabled);
+
+        var disabled = _content.SetEnabled(ContentKind.Mods, instanceDir, item, enabled: false);
+        Assert.False(disabled.IsEnabled);
+        Assert.True(disabled.IsDisabled);
+        Assert.Equal("lithium.jar", disabled.DisplayName);
+        Assert.Equal("lithium.jar.disabled", disabled.Name);
+        Assert.True(File.Exists(disabled.FullPath));
+        Assert.False(File.Exists(modPath));
+
+        var reenabled = _content.SetEnabled(ContentKind.Mods, instanceDir, disabled, enabled: true);
+        Assert.True(reenabled.IsEnabled);
+        Assert.Equal("lithium.jar", reenabled.Name);
+        Assert.True(File.Exists(modPath));
+
+        // 存在同名冲突时拒绝覆盖
+        WriteFile(modPath + ".disabled", "conflict");
+        Assert.Throws<IOException>(() => _content.SetEnabled(ContentKind.Mods, instanceDir, reenabled, enabled: false));
+    }
+
+    [Fact]
+    public async Task SavesListsOnlyFoldersAndRejectsFiles()
+    {
+        var instanceDir = Path.Combine(_paths.DefaultMinecraft, "versions", "1.21.4");
+        var savesDir = _content.GetContentDirectory(ContentKind.Saves, instanceDir);
+        WriteFile(Path.Combine(savesDir, "MyWorld", "level.dat"), "dat");
+        WriteFile(Path.Combine(savesDir, "stray.zip"), "zip");
+
+        var saves = _content.List(ContentKind.Saves, instanceDir);
+        var only = Assert.Single(saves);
+        Assert.Equal("MyWorld", only.Name);
+        Assert.True(only.IsDirectory);
+
+        var zipSource = Path.Combine(_root, "download", "world.zip");
+        WriteFile(zipSource, "zip");
+        Assert.False(_content.CanImport(ContentKind.Saves, zipSource, out _));
+
+        var folderSource = Path.Combine(_root, "download", "ImportedWorld");
+        WriteFile(Path.Combine(folderSource, "level.dat"), "dat2");
+        await _content.ImportAsync(ContentKind.Saves, instanceDir, folderSource, overwrite: false);
+        Assert.Equal(2, _content.List(ContentKind.Saves, instanceDir).Count);
+    }
+
     private static void WriteFile(string path, string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

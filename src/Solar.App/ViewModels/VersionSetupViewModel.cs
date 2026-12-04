@@ -2,22 +2,31 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Solar.App.Services;
+using Solar.Core.Content;
+using Solar.Core.Java;
+using Solar.Core.Memory;
 using Solar.Core.Paths;
 using Solar.Core.Versions;
 
 namespace Solar.App.ViewModels;
 
 /// <summary>
-/// 单个版本的设置页：版本隔离、窗口标题，以及「自定义」里的版本 id 与图标。
-/// 页面上的改动会自动保存，不需要再点保存按钮。导航参数是版本 Id。
+/// 单个版本的设置页：版本隔离、Java / 内存覆盖、窗口分辨率与参数、快捷目录、外观与迁移。
+/// 改动自动保存；资源（Mods / 资源包 / 光影 / 存档）在外部「管理」同级页签中针对激活版本直接管理。
 /// </summary>
 public sealed partial class VersionSetupViewModel : ViewModelBase
 {
     /// <summary>输入停顿这么久之后才写盘，免得逐字符输入时每敲一下都去改一次文件夹名。</summary>
     private static readonly TimeSpan AutoSaveDelay = TimeSpan.FromMilliseconds(600);
 
+    private static readonly string[] IconExtensions = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".ico"];
+
     private readonly IVersionRepository _repository;
     private readonly MinecraftPaths _gameDirectories;
+    private readonly IMinecraftFolderService _folders;
+    private readonly IContentManager _content;
+    private readonly IJavaDetector _javaDetector;
+    private readonly IMemoryAllocationService _memory;
     private readonly IDialogService _dialogs;
     private readonly ILogger<VersionSetupViewModel> _logger;
 
@@ -38,19 +47,23 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
     /// <summary>图标被换过或清掉了；没动过就不去碰磁盘上的图标文件。</summary>
     private bool _iconChanged;
 
-    private static readonly string[] IconExtensions = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".ico"];
+    /// <summary>当前版本已被删除后通知页面返回列表。</summary>
+    public event EventHandler? VersionDeleted;
 
-    /// <summary>
-    /// 页面被 <c>NavigationCacheMode.Required</c> 缓存复用，切换版本时页面参数变化不会重建页面，
-    /// 所以由页面在 <c>OnNavigatedTo</c> 里显式写入，再触发 <see cref="OnNavigatedToAsync"/> 加载。
-    /// </summary>
+    /// <summary>激活并跳转到外部「管理 → Mods」页。</summary>
+    public event EventHandler? OpenResourcesRequested;
+
+    /// <summary>导航参数；每次导航由页面写入目标版本 Id。</summary>
     public string? VersionId { get; set; }
 
     [ObservableProperty]
-    private string _VersionName = "";
+    private string _versionName = "";
 
     [ObservableProperty]
-    private string _VersionSummary = "";
+    private string _versionSummary = "";
+
+    [ObservableProperty]
+    private bool _isSelectedForLaunch;
 
     /// <summary>「自定义」里的版本 id：就是版本文件夹名，自动保存时改名。</summary>
     [ObservableProperty]
@@ -62,10 +75,51 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
     private bool _versionIsolation;
 
     [ObservableProperty]
+    private bool _isFavorite;
+
+    [ObservableProperty]
+    private bool _isHidden;
+
+    [ObservableProperty]
+    private string _customJavaPath = "";
+
+    [ObservableProperty]
+    private string _detectedJavaHint = "正在检测…";
+
+    [ObservableProperty]
+    private bool _useCustomMemory;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MemoryLimitText))]
+    [NotifyPropertyChangedFor(nameof(MemorySliderValue))]
+    private int _customMemoryMb = 4096;
+
+    [ObservableProperty]
+    private int _memorySliderMinimum = MemoryAllocator.MinimumMb;
+
+    [ObservableProperty]
+    private int _memorySliderMaximum = MemoryAllocator.MaximumMb;
+
+    [ObservableProperty]
+    private string _systemMemoryText = "";
+
+    [ObservableProperty]
     private string _customWindowTitle = "";
 
     [ObservableProperty]
-    private bool _isFavorite;
+    private string _windowWidthInput = "";
+
+    [ObservableProperty]
+    private string _windowHeightInput = "";
+
+    [ObservableProperty]
+    private bool _fullscreen;
+
+    [ObservableProperty]
+    private string _extraJvmArguments = "";
+
+    [ObservableProperty]
+    private string _extraGameArguments = "";
 
     /// <summary>该版本文件夹里是否有可迁移的 PCL 设置。</summary>
     [ObservableProperty]
@@ -76,18 +130,43 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(HasIcon))]
     private string? _iconPath;
 
-    public bool HasIcon => !string.IsNullOrEmpty(IconPath);
-
     public VersionSetupViewModel(
         IVersionRepository repository,
         MinecraftPaths gameDirectories,
+        IMinecraftFolderService folders,
+        IContentManager content,
+        IJavaDetector javaDetector,
+        IMemoryAllocationService memory,
         IDialogService dialogs,
         ILogger<VersionSetupViewModel> logger)
     {
         _repository = repository;
         _gameDirectories = gameDirectories;
+        _folders = folders;
+        _content = content;
+        _javaDetector = javaDetector;
+        _memory = memory;
         _dialogs = dialogs;
         _logger = logger;
+    }
+
+    public bool HasIcon => !string.IsNullOrEmpty(IconPath);
+
+    public string MemoryLimitText => CustomMemoryMb >= 1024
+        ? $"{CustomMemoryMb} MB（约 {CustomMemoryMb / 1024.0:0.#} GB）"
+        : $"{CustomMemoryMb} MB";
+
+    public double MemorySliderValue
+    {
+        get => CustomMemoryMb;
+        set
+        {
+            var rounded = (int)Math.Round(value);
+            if (rounded != CustomMemoryMb)
+            {
+                CustomMemoryMb = MemoryAllocator.Clamp(rounded);
+            }
+        }
     }
 
     /// <summary>
@@ -99,17 +178,41 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         : _gameDirectories.ResolveGameDirectory(_instance.Id, VersionIsolation);
 
     public string IsolationHint => VersionIsolation
-        ? "游戏目录就是该版本的文件夹，存档与模组都在里面。"
+        ? "游戏目录就是该版本的文件夹，存档、模组与配置都在里面。"
         : "与其它未开启隔离的版本共用同一份存档、模组与配置，多个带 Mod 的版本可能互相冲突。";
 
     /// <summary>开关这类一次性改动立刻写盘，不必等防抖。</summary>
     partial void OnVersionIsolationChanged(bool value) => ScheduleAutoSave(immediate: true);
 
-    partial void OnCustomWindowTitleChanged(string value) => ScheduleAutoSave();
-
     partial void OnIsFavoriteChanged(bool value) => ScheduleAutoSave(immediate: true);
 
+    partial void OnIsHiddenChanged(bool value) => ScheduleAutoSave(immediate: true);
+
+    partial void OnUseCustomMemoryChanged(bool value) => ScheduleAutoSave(immediate: true);
+
+    partial void OnFullscreenChanged(bool value) => ScheduleAutoSave(immediate: true);
+
     partial void OnVersionIdInputChanged(string value) => ScheduleAutoSave();
+
+    partial void OnCustomWindowTitleChanged(string value) => ScheduleAutoSave();
+
+    partial void OnCustomJavaPathChanged(string value) => ScheduleAutoSave();
+
+    partial void OnCustomMemoryMbChanged(int value)
+    {
+        if (UseCustomMemory)
+        {
+            ScheduleAutoSave();
+        }
+    }
+
+    partial void OnWindowWidthInputChanged(string value) => ScheduleAutoSave();
+
+    partial void OnWindowHeightInputChanged(string value) => ScheduleAutoSave();
+
+    partial void OnExtraJvmArgumentsChanged(string value) => ScheduleAutoSave();
+
+    partial void OnExtraGameArgumentsChanged(string value) => ScheduleAutoSave();
 
     public override async Task OnNavigatedToAsync(object? parameter)
     {
@@ -119,7 +222,6 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         var versionId = parameter as string ?? VersionId;
         if (string.IsNullOrEmpty(versionId))
         {
-            // 没有目标版本时别让后续输入还写回上一个版本
             _instance = null;
             ErrorMessage = "没有指定要设置的版本。";
             return;
@@ -143,18 +245,34 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
                 return;
             }
 
+            RefreshMemoryBounds(_instance.MaxMemoryMb);
+
             VersionName = _instance.Name;
             VersionSummary = $"{_instance.MinecraftVersion} · {_instance.DisplayLoader}";
+            IsSelectedForLaunch = string.Equals(_folders.GetSelectedVersionId(), _instance.Id, StringComparison.Ordinal);
+
             VersionIdInput = _instance.Id;
             VersionIsolation = _instance.VersionIsolation;
-            OnPropertyChanged(nameof(EffectiveGameDirectory));
-            CustomWindowTitle = _instance.CustomWindowTitle ?? "";
             IsFavorite = _instance.IsFavorite;
+            IsHidden = _instance.IsHidden;
+
+            CustomJavaPath = _instance.JavaPath ?? "";
+            UseCustomMemory = _instance.MaxMemoryMb is not null;
+            CustomMemoryMb = MemoryAllocator.Clamp(_instance.MaxMemoryMb ?? 4096);
+            CustomWindowTitle = _instance.CustomWindowTitle ?? "";
+            WindowWidthInput = _instance.WindowWidth?.ToString() ?? "";
+            WindowHeightInput = _instance.WindowHeight?.ToString() ?? "";
+            Fullscreen = _instance.Fullscreen;
+            ExtraJvmArguments = _instance.ExtraJvmArguments ?? "";
+            ExtraGameArguments = _instance.ExtraGameArguments ?? "";
+
             IconPath = _instance.IconPath;
             HasPclSettings = PclSettingsMigration.TryRead(_gameDirectories, _instance.Id) is not null;
 
             _pendingIconSource = null;
             _iconChanged = false;
+
+            OnPropertyChanged(nameof(EffectiveGameDirectory));
         }
         catch (Exception ex)
         {
@@ -167,7 +285,50 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
             IsBusy = false;
             _saveGate.Release();
         }
+
+        await DetectJavaHintAsync();
     }
+
+    private void RefreshMemoryBounds(int? currentOverrideMb)
+    {
+        try
+        {
+            var info = _memory.GetSystemMemory();
+            if (info.TotalMb <= 0)
+            {
+                SystemMemoryText = "未能检测到物理内存";
+                return;
+            }
+
+            var current = MemoryAllocator.Clamp(currentOverrideMb ?? 4096);
+            SystemMemoryText = $"物理内存 {FormatMb(info.TotalMb)}，当前可用 {FormatMb(info.AvailableMb)}";
+            MemorySliderMaximum = Math.Clamp(
+                Math.Max(info.TotalMb / 512 * 512, current),
+                MemoryAllocator.MinimumMb,
+                MemoryAllocator.MaximumMb);
+        }
+        catch
+        {
+            SystemMemoryText = "";
+        }
+    }
+
+    private async Task DetectJavaHintAsync()
+    {
+        try
+        {
+            var runtimes = await _javaDetector.DetectAsync();
+            DetectedJavaHint = runtimes.Count == 0
+                ? "未检测到全局 Java，可留空并在全局设置配置或手动指定路径"
+                : "已检测到 Java：" + string.Join("；", runtimes.Select(r => r.ToString()));
+        }
+        catch
+        {
+            DetectedJavaHint = "";
+        }
+    }
+
+    private static string FormatMb(int mb) => mb >= 1024 ? $"{mb / 1024.0:0.#} GB" : $"{mb} MB";
 
     /// <summary>离开页面时把还在防抖等待里的改动立刻写掉。</summary>
     public async Task FlushPendingSaveAsync()
@@ -180,6 +341,140 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         _autoSaveCts.Cancel();
         _autoSaveCts = null;
         await SaveAsync();
+    }
+
+    [RelayCommand]
+    private async Task SelectForLaunchAsync()
+    {
+        if (_instance is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _folders.SetSelectedVersionAsync(_instance.Id);
+            IsSelectedForLaunch = true;
+            StatusMessage = $"已将“{_instance.Name}”设为当前版本";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "激活版本失败");
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ActivateAndOpenResourcesAsync()
+    {
+        if (_instance is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await FlushPendingSaveAsync();
+            await _folders.SetSelectedVersionAsync(_instance.Id);
+            IsSelectedForLaunch = true;
+            OpenResourcesRequested?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "激活并打开资源管理失败");
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenSubdirectory(string? key)
+    {
+        if (_instance is null || string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+
+        var path = key switch
+        {
+            "version" => _gameDirectories.GetVersionDirectory(_instance.Id),
+            "game" => EffectiveGameDirectory,
+            _ => Path.Combine(EffectiveGameDirectory, key),
+        };
+
+        _content.OpenDirectory(path, createIfMissing: true);
+    }
+
+    [RelayCommand]
+    private async Task BrowseJavaAsync()
+    {
+        if (App.MainWindow is not { } window)
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id)
+            {
+                CommitButtonText = "选择 java.exe",
+            };
+            picker.FileTypeFilter.Add(".exe");
+
+            var file = await picker.PickSingleFileAsync();
+            if (!string.IsNullOrEmpty(file?.Path))
+            {
+                CustomJavaPath = file.Path;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "选择 java.exe 失败");
+            await _dialogs.ShowMessageAsync("无法打开文件选择器", "请直接在输入框里填写 java.exe 路径。\n\n" + ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private void ClearJava() => CustomJavaPath = "";
+
+    [RelayCommand]
+    private async Task DeleteVersionAsync()
+    {
+        if (_instance is null)
+        {
+            return;
+        }
+
+        var detail = _instance.VersionIsolation
+            ? "会删除整个版本文件夹，其中的存档、模组与配置都会一起消失。"
+            : "会删除版本文件夹；存档与模组在共享的 MC 文件夹里，不会被删除。";
+
+        if (!await _dialogs.ShowConfirmAsync("删除版本", $"确定要删除“{_instance.Name}”吗？\n{detail}", "删除", "取消"))
+        {
+            return;
+        }
+
+        await _saveGate.WaitAsync();
+        try
+        {
+            var id = _instance.Id;
+            await _repository.DeleteAsync(id);
+            if (string.Equals(_folders.GetSelectedVersionId(), id, StringComparison.Ordinal))
+            {
+                await _folders.SetSelectedVersionAsync(null);
+            }
+
+            _instance = null;
+            VersionDeleted?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "删除版本失败");
+            await _dialogs.ShowMessageAsync("删除失败", ex.Message);
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
     }
 
     /// <summary>挑一张本地图片作为版本图标；挑完立刻保存。</summary>
@@ -315,6 +610,12 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
             return;
         }
 
+        if (!TryParseResolution(WindowWidthInput, WindowHeightInput, out var parsedWidth, out var parsedHeight, out var resolutionError))
+        {
+            ErrorMessage = resolutionError;
+            return;
+        }
+
         var wasIsolated = instance.VersionIsolation;
 
         try
@@ -322,14 +623,19 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
             IsBusy = true;
             ErrorMessage = null;
 
-            // 改了 id 就先改名：版本文件夹、版本 JSON 与 jar 一起改，
-            // 之后的隔离复制与图标都落在新文件夹里
-            var renamed = !string.Equals(targetId, instance.Id, StringComparison.Ordinal);
+            var oldId = instance.Id;
+            var renamed = !string.Equals(targetId, oldId, StringComparison.Ordinal);
             if (renamed)
             {
-                instance = await _repository.RenameAsync(instance.Id, targetId);
+                instance = await _repository.RenameAsync(oldId, targetId);
                 _instance = instance;
                 VersionId = instance.Id;
+
+                if (string.Equals(_folders.GetSelectedVersionId(), oldId, StringComparison.Ordinal))
+                {
+                    await _folders.SetSelectedVersionAsync(instance.Id);
+                    IsSelectedForLaunch = true;
+                }
 
                 // 回写规范化后的 id 不该再触发一次保存
                 _suppressAutoSave = true;
@@ -360,7 +666,6 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
                         "复制",
                         "不复制"))
                 {
-                    // 可能有上千个文件，放到后台线程避免卡住界面
                     copyResult = await Task.Run(() => VersionContent.CopySharedContent(
                         _gameDirectories.MinecraftRoot,
                         _gameDirectories.GetVersionDirectory(instance.Id)));
@@ -369,8 +674,15 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
 
             instance.VersionIsolation = VersionIsolation;
             instance.IsFavorite = IsFavorite;
-            // 留空表示不自定义，恢复默认标题
+            instance.IsHidden = IsHidden;
+            instance.JavaPath = string.IsNullOrWhiteSpace(CustomJavaPath) ? null : CustomJavaPath.Trim();
+            instance.MaxMemoryMb = UseCustomMemory ? MemoryAllocator.Clamp(CustomMemoryMb) : null;
             instance.CustomWindowTitle = string.IsNullOrWhiteSpace(CustomWindowTitle) ? null : CustomWindowTitle.Trim();
+            instance.WindowWidth = parsedWidth;
+            instance.WindowHeight = parsedHeight;
+            instance.Fullscreen = Fullscreen;
+            instance.ExtraJvmArguments = string.IsNullOrWhiteSpace(ExtraJvmArguments) ? null : ExtraJvmArguments.Trim();
+            instance.ExtraGameArguments = string.IsNullOrWhiteSpace(ExtraGameArguments) ? null : ExtraGameArguments.Trim();
 
             if (_iconChanged)
             {
@@ -391,7 +703,6 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "自动保存版本设置失败");
-            // 自动保存在后台进行，用页面上的错误条提示，不弹对话框打断输入
             ErrorMessage = "自动保存失败：" + ex.Message;
         }
         finally
@@ -400,14 +711,53 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         }
     }
 
+    private static bool TryParseResolution(
+        string widthText,
+        string heightText,
+        out int? width,
+        out int? height,
+        out string? error)
+    {
+        var wBlank = string.IsNullOrWhiteSpace(widthText);
+        var hBlank = string.IsNullOrWhiteSpace(heightText);
+
+        if (wBlank && hBlank)
+        {
+            width = null;
+            height = null;
+            error = null;
+            return true;
+        }
+
+        if (wBlank || hBlank)
+        {
+            width = null;
+            height = null;
+            error = "自定义分辨率需要同时填写宽度和高度（或全部留空使用默认 854×480）。";
+            return false;
+        }
+
+        if (!int.TryParse(widthText.Trim(), out var parsedW) || parsedW < 100 || parsedW > 16384
+            || !int.TryParse(heightText.Trim(), out var parsedH) || parsedH < 100 || parsedH > 16384)
+        {
+            width = null;
+            height = null;
+            error = "分辨率宽高请输入 100 ~ 16384 之间的整数。";
+            return false;
+        }
+
+        width = parsedW;
+        height = parsedH;
+        error = null;
+        return true;
+    }
+
     /// <summary>
     /// 从版本文件夹里的 <c>PCL\Setup.ini</c> 迁移收藏、版本隔离与自定义图标。
-    /// 只读 PCL 文件，不改动它；识别类缓存（加载器版本、发布时间等）不迁移，Solar 会自己算。
     /// </summary>
     [RelayCommand]
     private async Task MigrateFromPclAsync()
     {
-        // 防抖中的改动先写盘，否则迁移结果可能随后被旧值覆盖
         await FlushPendingSaveAsync();
 
         var instance = _instance;

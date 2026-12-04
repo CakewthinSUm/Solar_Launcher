@@ -84,6 +84,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     private const int MaxQuickCards = 4;
 
     private readonly IVersionRepository _versions;
+    private readonly IMinecraftFolderService _folders;
     private readonly IJavaDetector _javaDetector;
     private readonly IGameLaunchService _launchService;
     private readonly IAccountStore _accounts;
@@ -101,6 +102,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     private long _lastUiSyncTimestamp;
     private IReadOnlyList<JavaRuntime> _detectedJavas = [];
     private string? _activeAccountEmail;
+    private bool _suppressSelectionSave;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedVersion))]
@@ -114,6 +116,9 @@ public sealed partial class HomeViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(IsolationHint))]
     [NotifyPropertyChangedFor(nameof(IsolationStatus))]
     private GameVersion? _SelectedVersion;
+
+    [ObservableProperty]
+    private string _activeFolderSummary = "";
 
     [ObservableProperty]
     private string _javaStatus = "未检测";
@@ -202,6 +207,7 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     public HomeViewModel(
         IVersionRepository versions,
+        IMinecraftFolderService folders,
         IJavaDetector javaDetector,
         IGameLaunchService launchService,
         IAccountStore accounts,
@@ -214,6 +220,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         ILogger<HomeViewModel> logger)
     {
         _versions = versions;
+        _folders = folders;
         _javaDetector = javaDetector;
         _launchService = launchService;
         _accounts = accounts;
@@ -313,6 +320,10 @@ public sealed partial class HomeViewModel : ViewModelBase
     {
         SyncQuickCardSelection();
         UpdateEnvironmentInfo();
+        if (!_suppressSelectionSave)
+        {
+            _ = _folders.SetSelectedVersionAsync(value?.Id);
+        }
     }
 
     partial void OnIsFavoritesFilterChanged(bool value)
@@ -338,12 +349,19 @@ public sealed partial class HomeViewModel : ViewModelBase
             IsBusy = true;
             ErrorMessage = null;
 
+            var activeFolder = _folders.GetActiveFolder();
+            ActiveFolderSummary = $"当前目录：{activeFolder.Name} · {_folders.ResolvePath(activeFolder)}";
+
+            var storedId = _folders.GetSelectedVersionId();
             var previousId = SelectedVersion?.Id;
             var versions = await _versions.GetAllAsync();
             Versions.Clear();
             foreach (var instance in versions)
             {
-                Versions.Add(instance);
+                if (!instance.IsHidden || string.Equals(instance.Id, storedId, StringComparison.Ordinal))
+                {
+                    Versions.Add(instance);
+                }
             }
 
             OnPropertyChanged(nameof(HasVersions));
@@ -352,18 +370,32 @@ public sealed partial class HomeViewModel : ViewModelBase
             // 版本列表重载后，之前那次「没有版本」的警告不再适用
             IsNoVersionWarningOpen = false;
 
-            // 尽量保留用户先前选中的版本；首次进入优先选中最近游玩或收藏的版本
-            if (!IsLaunchCardOpen)
+            // 优先还原当前 MC 文件夹记忆的版本，其次保留页面先前选中的版本，首次进入选最近游玩或收藏
+            _suppressSelectionSave = true;
+            try
             {
-                SelectedVersion = Versions.FirstOrDefault(item => item.Id == previousId)
-                                  ?? Versions
-                                      .OrderByDescending(item => item.LastPlayedAt ?? DateTimeOffset.MinValue)
-                                      .ThenByDescending(item => item.IsFavorite)
-                                      .FirstOrDefault();
+                if (!IsLaunchCardOpen)
+                {
+                    SelectedVersion = Versions.FirstOrDefault(item => string.Equals(item.Id, storedId, StringComparison.Ordinal))
+                                      ?? Versions.FirstOrDefault(item => string.Equals(item.Id, previousId, StringComparison.Ordinal))
+                                      ?? Versions
+                                          .OrderByDescending(item => item.LastPlayedAt ?? DateTimeOffset.MinValue)
+                                          .ThenByDescending(item => item.IsFavorite)
+                                          .FirstOrDefault();
+                }
+                else if (SelectedVersion is { } selected)
+                {
+                    SelectedVersion = Versions.FirstOrDefault(item => item.Id == selected.Id) ?? selected;
+                }
             }
-            else if (SelectedVersion is { } selected)
+            finally
             {
-                SelectedVersion = Versions.FirstOrDefault(item => item.Id == selected.Id) ?? selected;
+                _suppressSelectionSave = false;
+            }
+
+            if (!string.Equals(storedId, SelectedVersion?.Id, StringComparison.Ordinal))
+            {
+                await _folders.SetSelectedVersionAsync(SelectedVersion?.Id);
             }
 
             _detectedJavas = await _javaDetector.DetectAsync();

@@ -472,13 +472,23 @@
                                         </StackPanel>
                                     </Button>
 
-                                    <TextBlock
+                                    <StackPanel
                                         Grid.Column="1"
                                         VerticalAlignment="Center"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Text="{x:Bind ViewModel.IsolationHint, Mode=OneWay}"
-                                        TextWrapping="Wrap" />
+                                        Spacing="2">
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind ViewModel.IsolationHint, Mode=OneWay}"
+                                            TextWrapping="Wrap" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind ViewModel.ActiveFolderSummary, Mode=OneWay}"
+                                            TextTrimming="CharacterEllipsis"
+                                            ToolTipService.ToolTip="{x:Bind ViewModel.ActiveFolderSummary, Mode=OneWay}"
+                                            Visibility="{x:Bind ViewModel.ActiveFolderSummary, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
+                                    </StackPanel>
                                 </Grid>
                             </StackPanel>
 

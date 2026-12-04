@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Solar.App.ViewModels;
 
@@ -14,11 +15,13 @@ public sealed partial class VersionSetupPage : PageBase
         ViewModel = viewModel;
         DataContext = viewModel;
         InitializeComponent();
+
+        ViewModel.VersionDeleted += OnVersionDeleted;
+        ViewModel.OpenResourcesRequested += OnOpenResourcesRequested;
     }
 
     public new VersionSetupViewModel ViewModel { get; }
 
-    /// <summary>页面被 NavigationCacheMode 缓存复用，每次导航都要告诉 VM 现在是哪个版本。</summary>
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         ViewModel.VersionId = e.Parameter as string;
@@ -28,7 +31,24 @@ public sealed partial class VersionSetupPage : PageBase
     /// <summary>离开页面时，把还在防抖等待里的自动保存立刻写掉。</summary>
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        ViewModel.VersionDeleted -= OnVersionDeleted;
+        ViewModel.OpenResourcesRequested -= OnOpenResourcesRequested;
         _ = ViewModel.FlushPendingSaveAsync();
         base.OnNavigatedFrom(e);
     }
+
+    private void OnVersionDeleted(object? sender, EventArgs e)
+    {
+        if (Frame.CanGoBack)
+        {
+            Frame.GoBack();
+        }
+        else
+        {
+            Frame.Navigate(typeof(VersionsPage));
+        }
+    }
+
+    private void OnOpenResourcesRequested(object? sender, EventArgs e) =>
+        Frame.Navigate(typeof(ContentPage), "mods", new SuppressNavigationTransitionInfo());
 }

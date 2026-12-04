@@ -194,11 +194,15 @@ public sealed partial class MainWindow : Window
     /// <summary>供子页面（如主页 InfoBar 快捷操作）跳转并保持侧边栏同步。</summary>
     public void NavigateToManage() => NavigateTo(typeof(VersionsPage), null);
 
+    public void NavigateToVersionSetup(string versionId) =>
+        NavigateTo(typeof(VersionSetupPage), versionId);
+
+    public void NavigateToContent(string sectionKey = "mods") =>
+        NavigateTo(typeof(ContentPage), sectionKey);
+
     public void NavigateToAccounts() => NavigateTo(typeof(AccountsPage), null);
 
     public void NavigateToSettings() => NavigateTo(typeof(SettingsPage), null);
-
-    public void NavigateToVersionSetup(string versionId) => NavigateTo(typeof(VersionSetupPage), versionId);
 
     public void NavigateToModDownload() => NavigateTo(typeof(AddonDownloadPage), "mod");
 

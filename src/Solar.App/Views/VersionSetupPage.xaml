@@ -15,17 +15,75 @@
             Padding="{StaticResource SolarPagePadding}"
             Spacing="24">
 
-            <!-- 标题 -->
-            <StackPanel Spacing="4">
-                <TextBlock
-                    Style="{StaticResource TitleTextBlockStyle}"
-                    Text="{x:Bind ViewModel.VersionName, Mode=OneWay}"
-                    TextTrimming="CharacterEllipsis" />
-                <TextBlock
-                    Style="{StaticResource BodyTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="{x:Bind ViewModel.VersionSummary, Mode=OneWay}" />
-            </StackPanel>
+            <!-- 头部信息与快捷动作 -->
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Grid Grid.Column="0" Width="48" Height="48" VerticalAlignment="Center">
+                    <Border
+                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                        CornerRadius="8"
+                        Visibility="{x:Bind ViewModel.HasIcon, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
+                        <FontIcon
+                            FontSize="22"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Glyph="&#xE8B7;" />
+                    </Border>
+                    <Border
+                        CornerRadius="8"
+                        Visibility="{x:Bind ViewModel.HasIcon, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                        <Border.Background>
+                            <ImageBrush
+                                ImageSource="{x:Bind ViewModel.IconPath, Mode=OneWay, Converter={StaticResource PathToImageSource}}"
+                                Stretch="UniformToFill" />
+                        </Border.Background>
+                    </Border>
+                </Grid>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            Style="{StaticResource TitleTextBlockStyle}"
+                            Text="{x:Bind ViewModel.VersionName, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis" />
+                        <Border
+                            Padding="8,2"
+                            VerticalAlignment="Center"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                            CornerRadius="4"
+                            Visibility="{x:Bind ViewModel.IsSelectedForLaunch, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                            <TextBlock
+                                FontSize="12"
+                                Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                Text="当前版本" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind ViewModel.VersionSummary, Mode=OneWay}" />
+                </StackPanel>
+
+                <StackPanel
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <Button
+                        Command="{x:Bind ViewModel.SelectForLaunchCommand}"
+                        Content="设为当前"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Visibility="{x:Bind ViewModel.IsSelectedForLaunch, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}" />
+                    <Button
+                        Command="{x:Bind ViewModel.ActivateAndOpenResourcesCommand}"
+                        Content="管理游戏资源" />
+                </StackPanel>
+            </Grid>
 
             <InfoBar
                 IsClosable="False"
@@ -33,12 +91,76 @@
                 Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
                 Severity="Error" />
 
-            <!-- 启动与收藏 -->
+            <!-- 快捷打开目录 -->
             <StackPanel Spacing="4">
                 <TextBlock
                     Margin="0,0,0,6"
                     Style="{StaticResource BodyStrongTextBlockStyle}"
-                    Text="启动" />
+                    Text="快捷打开目录" />
+
+                <Border Style="{StaticResource SolarCardStyle}">
+                    <StackPanel Spacing="12">
+                        <TextBlock
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            FontFamily="Consolas"
+                            IsTextSelectionEnabled="True"
+                            TextWrapping="Wrap">
+                            <Run Text="当前游戏目录：" />
+                            <Run Text="{x:Bind ViewModel.EffectiveGameDirectory, Mode=OneWay}" />
+                        </TextBlock>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                Command="{x:Bind ViewModel.OpenSubdirectoryCommand}"
+                                CommandParameter="game"
+                                Content="游戏目录" />
+                            <Button
+                                Command="{x:Bind ViewModel.OpenSubdirectoryCommand}"
+                                CommandParameter="version"
+                                Content="版本文件夹" />
+                            <Button
+                                Command="{x:Bind ViewModel.OpenSubdirectoryCommand}"
+                                CommandParameter="mods"
+                                Content="mods" />
+                            <Button
+                                Command="{x:Bind ViewModel.OpenSubdirectoryCommand}"
+                                CommandParameter="saves"
+                                Content="saves" />
+                            <Button
+                                Command="{x:Bind ViewModel.OpenSubdirectoryCommand}"
+                                CommandParameter="resourcepacks"
+                                Content="resourcepacks" />
+                            <Button
+                                Command="{x:Bind ViewModel.OpenSubdirectoryCommand}"
+                                CommandParameter="shaderpacks"
+                                Content="shaderpacks" />
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                Command="{x:Bind ViewModel.OpenSubdirectoryCommand}"
+                                CommandParameter="config"
+                                Content="config" />
+                            <Button
+                                Command="{x:Bind ViewModel.OpenSubdirectoryCommand}"
+                                CommandParameter="screenshots"
+                                Content="screenshots" />
+                            <Button
+                                Command="{x:Bind ViewModel.OpenSubdirectoryCommand}"
+                                CommandParameter="logs"
+                                Content="logs" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- 隔离与列表展示 -->
+            <StackPanel Spacing="4">
+                <TextBlock
+                    Margin="0,0,0,6"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="隔离与列表" />
 
                 <Border Style="{StaticResource SolarCardStyle}">
                     <StackPanel Spacing="8">
@@ -116,6 +238,302 @@
                             OnContent="是" />
                     </Grid>
                 </Border>
+
+                <Border Style="{StaticResource SolarCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            FontSize="18"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Glyph="&#xED1A;" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="在版本列表中隐藏" />
+                            <TextBlock
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="隐藏后默认不显示在管理列表，可在列表顶部勾选「显示隐藏版本」查看。"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            Grid.Column="2"
+                            MinWidth="0"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="在版本列表中隐藏"
+                            IsOn="{x:Bind ViewModel.IsHidden, Mode=TwoWay}"
+                            OffContent="否"
+                            OnContent="是" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- Java 与内存覆盖 -->
+            <StackPanel Spacing="4">
+                <TextBlock
+                    Margin="0,0,0,6"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="Java 与内存" />
+
+                <Border Style="{StaticResource SolarCardStyle}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                FontSize="18"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE943;" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="指定该版本的 Java" />
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="留空则按全局设置与版本要求自动匹配；也可为老版本或特殊整合包单独指定 java.exe。"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                Command="{x:Bind ViewModel.ClearJavaCommand}"
+                                Content="跟随全局" />
+                        </Grid>
+
+                        <Grid Margin="34,0,0,0" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox
+                                Grid.Column="0"
+                                AutomationProperties.Name="单版本 Java 路径"
+                                FontFamily="Consolas"
+                                PlaceholderText="跟随全局设置"
+                                Text="{x:Bind ViewModel.CustomJavaPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <Button
+                                Grid.Column="1"
+                                Command="{x:Bind ViewModel.BrowseJavaCommand}"
+                                Content="浏览…" />
+                        </Grid>
+
+                        <TextBlock
+                            Margin="34,0,0,0"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="{x:Bind ViewModel.DetectedJavaHint, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SolarCardStyle}">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                FontSize="18"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE950;" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="单独指定内存上限" />
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="开启后覆盖全局自动/手动内存设置，为该版本固定分配最大堆内存（-Xmx）。"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="2"
+                                MinWidth="0"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="单独指定内存上限"
+                                IsOn="{x:Bind ViewModel.UseCustomMemory, Mode=TwoWay}"
+                                OffContent="跟随全局"
+                                OnContent="单独指定" />
+                        </Grid>
+
+                        <StackPanel
+                            Margin="34,0,0,0"
+                            Spacing="4"
+                            Visibility="{x:Bind ViewModel.UseCustomMemory, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Slider
+                                    Grid.Column="0"
+                                    AutomationProperties.Name="单版本最大内存"
+                                    Maximum="{x:Bind ViewModel.MemorySliderMaximum, Mode=OneWay}"
+                                    Minimum="{x:Bind ViewModel.MemorySliderMinimum}"
+                                    StepFrequency="512"
+                                    Value="{x:Bind ViewModel.MemorySliderValue, Mode=TwoWay}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    MinWidth="150"
+                                    VerticalAlignment="Center"
+                                    Text="{x:Bind ViewModel.MemoryLimitText, Mode=OneWay}" />
+                            </Grid>
+                            <TextBlock
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="{x:Bind ViewModel.SystemMemoryText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- 窗口与启动参数 -->
+            <StackPanel Spacing="4">
+                <TextBlock
+                    Margin="0,0,0,6"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="窗口与启动参数" />
+
+                <Border Style="{StaticResource SolarCardStyle}">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                FontSize="18"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE737;" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="自定义游戏标题" />
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="修改游戏窗口左上角显示的标题，修改后自动保存，下次启动生效。"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBox
+                            Margin="34,0,0,0"
+                            AutomationProperties.Name="自定义游戏标题"
+                            PlaceholderText="留空则显示默认标题（版本 id）"
+                            Text="{x:Bind ViewModel.CustomWindowTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SolarCardStyle}">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                FontSize="18"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE740;" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="窗口分辨率与全屏" />
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="留空时使用默认 854×480；全屏开启后启动时直接进入全屏模式。"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="2"
+                                MinWidth="0"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="全屏启动"
+                                IsOn="{x:Bind ViewModel.Fullscreen, Mode=TwoWay}"
+                                OffContent="窗口"
+                                OnContent="全屏" />
+                        </Grid>
+
+                        <Grid Margin="34,0,0,0" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox
+                                Grid.Column="0"
+                                AutomationProperties.Name="窗口宽度"
+                                Header="宽度"
+                                PlaceholderText="854"
+                                Text="{x:Bind ViewModel.WindowWidthInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                Margin="0,24,0,0"
+                                VerticalAlignment="Center"
+                                Text="×" />
+                            <TextBox
+                                Grid.Column="2"
+                                AutomationProperties.Name="窗口高度"
+                                Header="高度"
+                                PlaceholderText="480"
+                                Text="{x:Bind ViewModel.WindowHeightInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SolarCardStyle}">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                FontSize="18"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE756;" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="单版本额外启动参数" />
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="追加在全局额外参数之后；同名游戏参数会覆盖先前的设置。"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBox
+                            Margin="34,0,0,0"
+                            AcceptsReturn="False"
+                            Header="额外 JVM 参数"
+                            FontFamily="Consolas"
+                            PlaceholderText="例如：-XX:+UseG1GC -Dfml.ignoreInvalidMinecraftCertificates=true"
+                            Text="{x:Bind ViewModel.ExtraJvmArguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                        <TextBox
+                            Margin="34,0,0,0"
+                            AcceptsReturn="False"
+                            Header="额外游戏参数"
+                            FontFamily="Consolas"
+                            PlaceholderText="例如：--quickPlayMultiplayer play.example.com"
+                            Text="{x:Bind ViewModel.ExtraGameArguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
 
             <!-- 外观与标识 -->
@@ -156,65 +574,18 @@
                 </Border>
 
                 <Border Style="{StaticResource SolarCardStyle}">
-                    <StackPanel Spacing="8">
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <FontIcon
-                                Grid.Column="0"
-                                VerticalAlignment="Center"
-                                FontSize="18"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Glyph="&#xE737;" />
-                            <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock Text="自定义游戏标题" />
-                                <TextBlock
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Text="修改游戏窗口左上角显示的标题，修改后自动保存，下次启动生效。"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Grid>
-                        <TextBox
-                            Margin="34,0,0,0"
-                            AutomationProperties.Name="自定义游戏标题"
-                            PlaceholderText="留空则显示默认标题（版本 id）"
-                            Text="{x:Bind ViewModel.CustomWindowTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource SolarCardStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-
-                        <!-- 图标预览：Border.Background + ImageBrush 才能按 CornerRadius 真正裁剪圆角 -->
-                        <Grid Grid.Column="0" Width="44" Height="44" VerticalAlignment="Center">
-                            <Border
-                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                CornerRadius="8"
-                                Visibility="{x:Bind ViewModel.HasIcon, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
-                                <FontIcon
-                                    FontSize="20"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Glyph="&#xE8B7;" />
-                            </Border>
-                            <Border
-                                CornerRadius="8"
-                                Visibility="{x:Bind ViewModel.HasIcon, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                                <Border.Background>
-                                    <ImageBrush
-                                        ImageSource="{x:Bind ViewModel.IconPath, Mode=OneWay, Converter={StaticResource PathToImageSource}}"
-                                        Stretch="UniformToFill" />
-                                </Border.Background>
-                            </Border>
-                        </Grid>
-
+                        <FontIcon
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            FontSize="18"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Glyph="&#xE72D;" />
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                             <TextBlock Text="版本图标" />
                             <TextBlock
@@ -223,7 +594,6 @@
                                 Text="PNG / JPG / BMP / GIF / ICO，选择后自动保存。"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-
                         <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
                             <Button Command="{x:Bind ViewModel.PickIconCommand}" Content="选择图片" />
                             <Button
@@ -235,12 +605,12 @@
                 </Border>
             </StackPanel>
 
-            <!-- 迁移 -->
+            <!-- 迁移与维护 -->
             <StackPanel Spacing="4">
                 <TextBlock
                     Margin="0,0,0,6"
                     Style="{StaticResource BodyStrongTextBlockStyle}"
-                    Text="迁移" />
+                    Text="迁移与维护" />
 
                 <Border Style="{StaticResource SolarCardStyle}">
                     <Grid ColumnSpacing="16">
@@ -269,6 +639,35 @@
                             Command="{x:Bind ViewModel.MigrateFromPclCommand}"
                             Content="迁移设置"
                             IsEnabled="{x:Bind ViewModel.HasPclSettings, Mode=OneWay}" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SolarCardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            FontSize="18"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Glyph="&#xE74D;" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="删除这个版本" />
+                            <TextBlock
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="删除版本文件夹；开启隔离的版本会一并删除里面的存档与 Mod。"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            Command="{x:Bind ViewModel.DeleteVersionCommand}"
+                            Content="删除版本" />
                     </Grid>
                 </Border>
             </StackPanel>

@@ -6,6 +6,7 @@ using Solar.App.Formatting;
 using Solar.Core.Versions;
 using Solar.Core.Minecraft;
 using Solar.Core.Mods;
+using Solar.Core.Paths;
 
 namespace Solar.App.ViewModels;
 
@@ -109,6 +110,7 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
     private static readonly TimeSpan DebounceDelay = TimeSpan.FromMilliseconds(350);
 
     private readonly IVersionRepository _repository;
+    private readonly IMinecraftFolderService _folders;
     private readonly IModCatalogService _catalog;
     private readonly IVersionManifestService _manifestService;
     private readonly ILogger<AddonDownloadViewModel> _logger;
@@ -174,11 +176,13 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
 
     public AddonDownloadViewModel(
         IVersionRepository repository,
+        IMinecraftFolderService folders,
         IModCatalogService catalog,
         IVersionManifestService manifestService,
         ILogger<AddonDownloadViewModel> logger)
     {
         _repository = repository;
+        _folders = folders;
         _catalog = catalog;
         _manifestService = manifestService;
         _logger = logger;
@@ -249,6 +253,7 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
             CanLoadMore = false;
 
             var all = await _repository.GetAllAsync();
+            var storedId = _folders.GetSelectedVersionId();
             var previousId = SelectedVersion?.Id;
 
             Versions.Clear();
@@ -261,8 +266,10 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
             OnPropertyChanged(nameof(ShowVersionHint));
             OnPropertyChanged(nameof(EmptyHint));
 
-            // 列表在别的页面被改过（新建 / 删除版本），尽量选回原来那个
-            SelectedVersion = Versions.FirstOrDefault(i => i.Id == previousId) ?? Versions.FirstOrDefault();
+            // 优先跟随当前 MC 文件夹选中的启动版本，其次保留先前选中项
+            SelectedVersion = Versions.FirstOrDefault(i => string.Equals(i.Id, storedId, StringComparison.Ordinal))
+                              ?? Versions.FirstOrDefault(i => i.Id == previousId)
+                              ?? Versions.FirstOrDefault();
 
             if (IsModpack)
             {

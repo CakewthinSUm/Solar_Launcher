@@ -26,6 +26,10 @@ public sealed class LaunchContextFactory(
         // 开启时用该版本自己的文件夹（存档、模组、配置互不影响）。
         // natives 始终按版本隔离，不同版本的原生库不能混用。
         var gameDirectory = paths.ResolveGameDirectory(version.Id, version.VersionIsolation);
+        var resolution = version.WindowWidth is > 0 and var width
+                         && version.WindowHeight is > 0 and var height
+            ? (width, height)
+            : (854, 480);
 
         return new LaunchContext
         {
@@ -45,7 +49,8 @@ public sealed class LaunchContextFactory(
             NativesDirectory = paths.GetNativesDirectory(version.Id),
             AssetsDirectory = paths.Assets,
             LogConfigPath = logConfigPath ?? "",
-            Resolution = (854, 480),
+            Resolution = resolution,
+            Fullscreen = version.Fullscreen,
             MaxMemoryMb = memory.Resolve(version),
         };
     }
