@@ -7,6 +7,8 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:views="using:Solar.App.Views"
     xmlns:controls="using:Solar.App.Views.Controls"
+    xmlns:models="using:Solar.Core.Versions"
+    xmlns:vm="using:Solar.App.ViewModels"
     mc:Ignorable="d">
 
     <Grid>
@@ -15,171 +17,816 @@
                 MaxWidth="1064"
                 HorizontalAlignment="Stretch"
                 Padding="{StaticResource SolarPagePadding}"
-                Spacing="{StaticResource SolarSectionSpacing}">
+                Spacing="16">
 
-                <!-- 页面标题：使用系统 TitleTextBlockStyle，保证与系统应用一致的字号与字重 -->
-                <StackPanel Spacing="4">
-                    <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="主页" />
-                    <TextBlock
-                        Style="{StaticResource BodyTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="选择版本并开始游戏" />
-                </StackPanel>
+                <!-- 顶部轻量状态栏：左侧账户胶囊（可切换），右侧版本总数与刷新 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <!-- 准备启动：选择要运行的版本 -->
-                <Border Style="{StaticResource SolarCardStyle}" Padding="24">
-                    <StackPanel Spacing="12">
-                        <!-- 标题行：刷新按钮放在卡片右上角，用图标而不是文字 -->
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                    <Button
+                        HorizontalAlignment="Left"
+                        Padding="10,6,12,6"
+                        AutomationProperties.Name="当前账户"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="18">
+                        <Button.Flyout>
+                            <Flyout x:Name="AccountFlyout" Placement="BottomEdgeAlignedLeft">
+                                <StackPanel Width="260" Spacing="8">
+                                    <TextBlock
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        Text="微软正版账户" />
 
-                            <TextBlock
+                                    <ListView
+                                        IsItemClickEnabled="True"
+                                        ItemClick="AccountItem_Click"
+                                        ItemsSource="{x:Bind ViewModel.Accounts, Mode=OneWay}"
+                                        MaxHeight="220"
+                                        SelectionMode="None"
+                                        Visibility="{x:Bind ViewModel.HasAccounts, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                        <ListView.ItemContainerStyle>
+                                            <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                <Setter Property="Padding" Value="8,6" />
+                                            </Style>
+                                        </ListView.ItemContainerStyle>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:HomeAccountItem">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid Width="28" Height="28" VerticalAlignment="Center">
+                                                        <Border
+                                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                            CornerRadius="6"
+                                                            Visibility="{x:Bind HasAvatar, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
+                                                            <FontIcon FontSize="13" Glyph="&#xE77B;" />
+                                                        </Border>
+                                                        <Border
+                                                            CornerRadius="6"
+                                                            Visibility="{x:Bind HasAvatar, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                                            <Border.Background>
+                                                                <ImageBrush
+                                                                    ImageSource="{x:Bind AvatarPath, Mode=OneWay, Converter={StaticResource PathToImageSource}}"
+                                                                    Stretch="UniformToFill" />
+                                                            </Border.Background>
+                                                        </Border>
+                                                    </Grid>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                        <TextBlock
+                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                            Text="{x:Bind Username}"
+                                                            TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Text="{x:Bind Subtitle}"
+                                                            TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <FontIcon
+                                                        Grid.Column="2"
+                                                        VerticalAlignment="Center"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                        Glyph="&#xE73E;"
+                                                        Visibility="{x:Bind IsActive, Converter={StaticResource VisibleWhenTrue}}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="尚未登录任何微软正版账户。"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind ViewModel.HasAccounts, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}" />
+
+                                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                                    <Button
+                                        HorizontalAlignment="Stretch"
+                                        Click="GoToAccounts_Click"
+                                        Content="管理账户 / 登录" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Grid Width="24" Height="24" VerticalAlignment="Center">
+                                <Border
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    CornerRadius="5"
+                                    Visibility="{x:Bind ViewModel.HasActiveAccountAvatar, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
+                                    <FontIcon
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Glyph="&#xE77B;" />
+                                </Border>
+                                <Border
+                                    CornerRadius="5"
+                                    Visibility="{x:Bind ViewModel.HasActiveAccountAvatar, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                    <Border.Background>
+                                        <ImageBrush
+                                            ImageSource="{x:Bind ViewModel.ActiveAccountAvatarPath, Mode=OneWay, Converter={StaticResource PathToImageSource}}"
+                                            Stretch="UniformToFill" />
+                                    </Border.Background>
+                                </Border>
+                            </Grid>
+                            <StackPanel
                                 VerticalAlignment="Center"
-                                Style="{StaticResource SubtitleTextBlockStyle}"
-                                Text="准备启动" />
-
-                            <Button
-                                Grid.Column="1"
-                                Width="32"
-                                Height="32"
-                                Padding="0"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="刷新"
-                                Command="{x:Bind ViewModel.RefreshCommand}"
-                                Style="{StaticResource SubtleButtonStyle}"
-                                ToolTipService.ToolTip="刷新">
-                                <FontIcon FontSize="14" Glyph="&#xE72C;" />
-                            </Button>
-                        </Grid>
-
-                        <ComboBox
-                            Header="游戏版本"
-                            HorizontalAlignment="Stretch"
-                            DisplayMemberPath="Name"
-                            IsEnabled="{x:Bind ViewModel.IsLaunchCardOpen, Mode=OneWay, Converter={StaticResource InvertBool}}"
-                            ItemsSource="{x:Bind ViewModel.Versions, Mode=OneWay}"
-                            PlaceholderText="还没有版本"
-                            SelectedItem="{x:Bind ViewModel.SelectedVersion, Mode=TwoWay}" />
-
-                        <TextBlock
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="{x:Bind ViewModel.SelectedVersionSummary, Mode=OneWay}" />
-
-                        <!-- 版本隔离：主页只展示状态，修改统一在「管理 → 版本 → 设置」里做 -->
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                Orientation="Horizontal"
+                                Spacing="6">
                                 <TextBlock
-                                    Style="{StaticResource BodyTextBlockStyle}"
-                                    Text="版本隔离" />
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    Text="{x:Bind ViewModel.AccountSummary, Mode=OneWay}" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind ViewModel.AccountSubtitle, Mode=OneWay}" />
+                            </StackPanel>
+                            <FontIcon
+                                Margin="2,0,0,0"
+                                VerticalAlignment="Center"
+                                FontSize="10"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE70D;" />
+                        </StackPanel>
+                    </Button>
+
+                    <StackPanel
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <Button
+                            Click="GoToManage_Click"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            ToolTipService.ToolTip="管理已安装的游戏版本">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon
+                                    FontSize="13"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Glyph="&#xE7B8;" />
                                 <TextBlock
                                     Style="{StaticResource CaptionTextBlockStyle}"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Text="{x:Bind ViewModel.IsolationHint, Mode=OneWay}"
-                                    TextWrapping="Wrap" />
+                                    Text="{x:Bind ViewModel.VersionCountBadge, Mode=OneWay}" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            AutomationProperties.Name="刷新"
+                            Command="{x:Bind ViewModel.RefreshCommand}"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            ToolTipService.ToolTip="刷新版本与运行环境">
+                            <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Hero 聚焦卡片：当前选中版本 + 快捷操作 + 切换版本弹窗 -->
+                <Border
+                    Padding="0"
+                    Style="{StaticResource SolarCardStyle}">
+                    <Grid>
+                        <!-- 柔和的 Solar 主题环境光晕，跟随深浅色与高对比度自动切换 -->
+                        <Border
+                            Background="{ThemeResource SolarHeroGlowBrush}"
+                            CornerRadius="{StaticResource ControlCornerRadius}"
+                            IsHitTestVisible="False" />
+
+                        <StackPanel Padding="20" Spacing="12">
+                            <!-- 有选中版本时的主展示区 -->
+                            <StackPanel
+                                Spacing="12"
+                                Visibility="{x:Bind ViewModel.HasSelectedVersion, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                <Grid ColumnSpacing="16" RowSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- 64×64 版本图标 -->
+                                    <Grid
+                                        Grid.Column="0"
+                                        Width="64"
+                                        Height="64"
+                                        VerticalAlignment="Top">
+                                        <Border
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="10"
+                                            Visibility="{x:Bind ViewModel.SelectedVersionHasIcon, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
+                                            <FontIcon
+                                                FontSize="28"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Glyph="&#xE8B7;" />
+                                        </Border>
+                                        <Border
+                                            CornerRadius="10"
+                                            Visibility="{x:Bind ViewModel.SelectedVersionHasIcon, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                            <Border.Background>
+                                                <ImageBrush
+                                                    ImageSource="{x:Bind ViewModel.SelectedVersionIconPath, Mode=OneWay, Converter={StaticResource PathToImageSource}}"
+                                                    Stretch="UniformToFill" />
+                                            </Border.Background>
+                                        </Border>
+                                    </Grid>
+
+                                    <!-- 版本标题与元数据徽章 -->
+                                    <StackPanel
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Spacing="6">
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}">
+                                            <Run Text="准备启动 · 上次游玩：" />
+                                            <Run Text="{x:Bind ViewModel.SelectedVersionLastPlayedText, Mode=OneWay}" />
+                                        </TextBlock>
+
+                                        <TextBlock
+                                            Style="{StaticResource TitleTextBlockStyle}"
+                                            Text="{x:Bind ViewModel.SelectedVersionName, Mode=OneWay}"
+                                            TextTrimming="CharacterEllipsis" />
+
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Border
+                                                Padding="8,3"
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="4">
+                                                <TextBlock
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Text="{x:Bind ViewModel.SelectedVersionMcText, Mode=OneWay}" />
+                                            </Border>
+
+                                            <Border
+                                                Padding="8,3"
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="4">
+                                                <TextBlock
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Text="{x:Bind ViewModel.SelectedVersionLoaderText, Mode=OneWay}" />
+                                            </Border>
+
+                                            <Border
+                                                Padding="8,3"
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="4">
+                                                <TextBlock
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Text="{x:Bind ViewModel.IsolationStatus, Mode=OneWay}" />
+                                            </Border>
+
+                                            <Border
+                                                Padding="8,3"
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="4"
+                                                Visibility="{x:Bind ViewModel.SelectedVersionModsText, Mode=OneWay, Converter={StaticResource VisibleWhenText}}">
+                                                <TextBlock
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Text="{x:Bind ViewModel.SelectedVersionModsText, Mode=OneWay}" />
+                                            </Border>
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <!-- 版本快捷操作 -->
+                                    <StackPanel
+                                        Grid.Column="2"
+                                        VerticalAlignment="Top"
+                                        Orientation="Horizontal"
+                                        Spacing="6">
+                                        <Button
+                                            Click="OpenVersionSetup_Click"
+                                            ToolTipService.ToolTip="版本设置（隔离、图标、独立内存/Java）">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontSize="13" Glyph="&#xE713;" />
+                                                <TextBlock Text="设置" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button
+                                            Command="{x:Bind ViewModel.OpenSelectedGameDirectoryCommand}"
+                                            ToolTipService.ToolTip="在资源管理器中打开该版本的游戏目录">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontSize="13" Glyph="&#xE8B7;" />
+                                                <TextBlock Text="目录" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button
+                                            Click="GoToModDownload_Click"
+                                            ToolTipService.ToolTip="前往 Mod 下载页">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontSize="13" Glyph="&#xE710;" />
+                                                <TextBlock Text="Mod" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button
+                                        Grid.Column="0"
+                                        IsEnabled="{x:Bind ViewModel.IsLaunchCardOpen, Mode=OneWay, Converter={StaticResource InvertBool}}">
+                                        <Button.Flyout>
+                                            <Flyout
+                                                x:Name="VersionSwitcherFlyout"
+                                                Opened="VersionSwitcherFlyout_Opened"
+                                                Placement="BottomEdgeAlignedLeft">
+                                                <StackPanel Width="340" Spacing="10">
+                                                    <TextBox
+                                                        x:Name="VersionSearchBox"
+                                                        PlaceholderText="搜索版本名、MC 版本或加载器…"
+                                                        Text="{x:Bind ViewModel.VersionSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                                                    <ListView
+                                                        IsItemClickEnabled="True"
+                                                        ItemClick="VersionFlyout_ItemClick"
+                                                        ItemsSource="{x:Bind ViewModel.FilteredVersions, Mode=OneWay}"
+                                                        MaxHeight="300"
+                                                        SelectionMode="None"
+                                                        Visibility="{x:Bind ViewModel.HasFilteredVersions, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                                        <ListView.ItemContainerStyle>
+                                                            <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                                <Setter Property="Padding" Value="8,6" />
+                                                            </Style>
+                                                        </ListView.ItemContainerStyle>
+                                                        <ListView.ItemTemplate>
+                                                            <DataTemplate x:DataType="models:GameVersion">
+                                                                <Grid ColumnSpacing="10">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+
+                                                                    <Grid Width="32" Height="32" VerticalAlignment="Center">
+                                                                        <Border
+                                                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                                            CornerRadius="6"
+                                                                            Visibility="{x:Bind HasIcon, Converter={StaticResource CollapsedWhenTrue}}">
+                                                                            <FontIcon
+                                                                                FontSize="15"
+                                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                                Glyph="&#xE8B7;" />
+                                                                        </Border>
+                                                                        <Border
+                                                                            CornerRadius="6"
+                                                                            Visibility="{x:Bind HasIcon, Converter={StaticResource VisibleWhenTrue}}">
+                                                                            <Border.Background>
+                                                                                <ImageBrush
+                                                                                    ImageSource="{x:Bind IconPath, Converter={StaticResource PathToImageSource}}"
+                                                                                    Stretch="UniformToFill" />
+                                                                            </Border.Background>
+                                                                        </Border>
+                                                                    </Grid>
+
+                                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                                        <TextBlock
+                                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                            Text="{x:Bind Name}"
+                                                                            TextTrimming="CharacterEllipsis" />
+                                                                        <TextBlock
+                                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                                            TextTrimming="CharacterEllipsis">
+                                                                            <Run Text="{x:Bind MinecraftVersion}" />
+                                                                            <Run Text=" · " />
+                                                                            <Run Text="{x:Bind DisplayLoader}" />
+                                                                            <Run Text="{x:Bind IsolationBadge}" />
+                                                                        </TextBlock>
+                                                                    </StackPanel>
+
+                                                                    <Button
+                                                                        Grid.Column="2"
+                                                                        Width="30"
+                                                                        Height="30"
+                                                                        Padding="0"
+                                                                        AutomationProperties.Name="收藏"
+                                                                        Background="Transparent"
+                                                                        BorderThickness="0"
+                                                                        Click="VersionFlyoutFavorite_Click"
+                                                                        ToolTipService.ToolTip="收藏 / 取消收藏">
+                                                                        <Grid>
+                                                                            <FontIcon
+                                                                                FontSize="14"
+                                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                                Glyph="&#xEB51;"
+                                                                                Visibility="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}" />
+                                                                            <FontIcon
+                                                                                FontSize="14"
+                                                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                                                Glyph="&#xEB52;"
+                                                                                Visibility="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                                                        </Grid>
+                                                                    </Button>
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </ListView.ItemTemplate>
+                                                    </ListView>
+
+                                                    <TextBlock
+                                                        Margin="0,12"
+                                                        HorizontalAlignment="Center"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Text="没有匹配的版本"
+                                                        Visibility="{x:Bind ViewModel.HasFilteredVersions, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}" />
+
+                                                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                                                    <Button
+                                                        HorizontalAlignment="Stretch"
+                                                        Click="ManageFromFlyout_Click"
+                                                        Content="管理全部版本" />
+                                                </StackPanel>
+                                            </Flyout>
+                                        </Button.Flyout>
+
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="切换版本" />
+                                            <FontIcon
+                                                FontSize="11"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Glyph="&#xE70D;" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind ViewModel.IsolationHint, Mode=OneWay}"
+                                        TextWrapping="Wrap" />
+                                </Grid>
                             </StackPanel>
 
-                            <Border
-                                Grid.Column="1"
-                                VerticalAlignment="Center"
-                                Padding="10,4"
-                                AutomationProperties.Name="版本隔离状态"
-                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                CornerRadius="4">
+                            <!-- 空状态：还没有任何版本 -->
+                            <StackPanel
+                                Spacing="12"
+                                Visibility="{x:Bind ViewModel.HasSelectedVersion, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
                                 <TextBlock
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Text="{x:Bind ViewModel.IsolationStatus, Mode=OneWay}" />
-                            </Border>
-                        </Grid>
+                                    Style="{StaticResource SubtitleTextBlockStyle}"
+                                    Text="还没有可启动的游戏版本" />
+                                <TextBlock
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="从官方清单下载一个 Minecraft 版本，或前往「管理」刷新现有版本文件夹。"
+                                    TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        Click="GoToDownload_Click"
+                                        Content="去下载版本"
+                                        Style="{StaticResource AccentButtonStyle}" />
+                                    <Button
+                                        Click="GoToManage_Click"
+                                        Content="管理版本" />
+                                </StackPanel>
+                            </StackPanel>
 
-                        <!-- 开合动画在 code-behind 里做：从 0 高度展开，卡片不会突然跳高 -->
-                        <InfoBar
-                            x:Name="NoVersionWarning"
-                            IsClosable="False"
-                            Message="还没有可启动的版本，请先到「管理」创建一个"
-                            Severity="Warning">
-                            <InfoBar.ActionButton>
-                                <Button Click="GoToManage_Click" Content="去创建" />
-                            </InfoBar.ActionButton>
-                        </InfoBar>
+                            <!-- 点启动但无版本时的展开动画警告，以及未登录提示 -->
+                            <InfoBar
+                                x:Name="NoVersionWarning"
+                                IsClosable="False"
+                                Message="还没有可启动的版本，请先到「管理」创建一个"
+                                Severity="Warning">
+                                <InfoBar.ActionButton>
+                                    <Button Click="GoToManage_Click" Content="去创建" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
 
-                        <InfoBar
-                            IsClosable="False"
-                            IsOpen="{x:Bind ViewModel.IsSignedIn, Mode=OneWay, Converter={StaticResource InvertBool}}"
-                            Message="尚未登录微软账户，请先到「账户」页登录"
-                            Severity="Warning">
-                            <InfoBar.ActionButton>
-                                <Button Click="GoToAccounts_Click" Content="去登录" />
-                            </InfoBar.ActionButton>
-                        </InfoBar>
-                    </StackPanel>
+                            <InfoBar
+                                IsClosable="False"
+                                IsOpen="{x:Bind ViewModel.IsSignedIn, Mode=OneWay, Converter={StaticResource InvertBool}}"
+                                Message="尚未登录微软账户，请先到「账户」页登录"
+                                Severity="Warning">
+                                <InfoBar.ActionButton>
+                                    <Button Click="GoToAccounts_Click" Content="去登录" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
-                <!-- 概览卡片：三列等宽（当前账户 · 游戏版本 · Java 运行时），每张卡片带 Fluent 图标锚点 -->
+                <!-- 运行环境：Java 运行时 + 内存分配（两列等宽，点击前往设置） -->
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0" Style="{StaticResource SolarCardStyle}">
-                        <StackPanel Spacing="8">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon
-                                    FontSize="16"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Glyph="&#xE77B;" />
-                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="当前账户" />
-                            </StackPanel>
+                    <Button
+                        Grid.Column="0"
+                        Padding="14"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        VerticalContentAlignment="Top"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        Click="GoToSettings_Click"
+                        CornerRadius="{StaticResource ControlCornerRadius}"
+                        ToolTipService.ToolTip="前往「设置」管理 Java 运行时">
+                        <StackPanel Spacing="6">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon
+                                        FontSize="16"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Glyph="&#xE943;" />
+                                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Java 运行时" />
+                                </StackPanel>
+
+                                <Border
+                                    Grid.Column="1"
+                                    Padding="8,2"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    CornerRadius="4"
+                                    Visibility="{x:Bind ViewModel.HasJavaWarning, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind ViewModel.JavaCardBadge, Mode=OneWay}" />
+                                </Border>
+
+                                <Border
+                                    Grid.Column="1"
+                                    Padding="8,2"
+                                    Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                                    CornerRadius="4"
+                                    Visibility="{x:Bind ViewModel.HasJavaWarning, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                    <TextBlock
+                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind ViewModel.JavaCardBadge, Mode=OneWay}" />
+                                </Border>
+                            </Grid>
+
                             <TextBlock
                                 Style="{StaticResource SubtitleTextBlockStyle}"
-                                Text="{x:Bind ViewModel.AccountSummary, Mode=OneWay}"
+                                Text="{x:Bind ViewModel.JavaCardHeadline, Mode=OneWay}"
                                 TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                    </Border>
 
-                    <Border Grid.Column="1" Style="{StaticResource SolarCardStyle}">
-                        <StackPanel Spacing="8">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon
-                                    FontSize="16"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Glyph="&#xE7B8;" />
-                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="已装版本" />
-                            </StackPanel>
-                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}">
-                                <Run Text="{x:Bind ViewModel.Versions.Count, Mode=OneWay}" />
-                                <Run FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text=" 个" />
-                            </TextBlock>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Grid.Column="2" Style="{StaticResource SolarCardStyle}">
-                        <StackPanel Spacing="8">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon
-                                    FontSize="16"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Glyph="&#xE943;" />
-                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Java 运行时" />
-                            </StackPanel>
                             <TextBlock
-                                Style="{StaticResource BodyTextBlockStyle}"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Text="{x:Bind ViewModel.JavaStatus, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.JavaCardDetail, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-                    </Border>
+                    </Button>
+
+                    <Button
+                        Grid.Column="1"
+                        Padding="14"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        VerticalContentAlignment="Top"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        Click="GoToSettings_Click"
+                        CornerRadius="{StaticResource ControlCornerRadius}"
+                        ToolTipService.ToolTip="前往「设置」调整内存分配方式">
+                        <StackPanel Spacing="6">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon
+                                        FontSize="16"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Glyph="&#xE950;" />
+                                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="内存分配" />
+                                </StackPanel>
+
+                                <Border
+                                    Grid.Column="1"
+                                    Padding="8,2"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    CornerRadius="4">
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind ViewModel.MemoryModeBadge, Mode=OneWay}" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                Text="{x:Bind ViewModel.MemoryCardHeadline, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.MemoryCardDetail, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Button>
                 </Grid>
+
+                <!-- 最近游玩与收藏快切网格 -->
+                <StackPanel
+                    Spacing="10"
+                    Visibility="{x:Bind ViewModel.HasVersions, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            Text="最近游玩与收藏" />
+
+                        <SelectorBar
+                            x:Name="RecentFilterBar"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            SelectionChanged="RecentFilterBar_SelectionChanged">
+                            <SelectorBarItem x:Name="RecentFilterItem" Tag="recent" Text="最近" />
+                            <SelectorBarItem x:Name="FavoritesFilterItem" Tag="favorites" Text="收藏" />
+                        </SelectorBar>
+
+                        <Button
+                            Grid.Column="3"
+                            VerticalAlignment="Center"
+                            Click="GoToManage_Click"
+                            Style="{StaticResource SubtleButtonStyle}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <TextBlock Text="查看全部" />
+                                <FontIcon FontSize="11" Glyph="&#xE76C;" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="还没有收藏的版本。点任意版本右侧的心形图标即可收藏。"
+                        Visibility="{x:Bind ViewModel.IsQuickFavoritesEmpty, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.QuickVersions, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <UniformGridLayout
+                                ItemsStretch="Fill"
+                                MinColumnSpacing="12"
+                                MinItemWidth="320"
+                                MinRowSpacing="8" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:HomeVersionCardItem">
+                                <Grid>
+                                    <!-- 整卡点击选中该版本；右侧操作按钮作为兄弟元素放在上层，避免按钮嵌套 -->
+                                    <Button
+                                        Padding="12,10,84,10"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        AutomationProperties.Name="{x:Bind Name}"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        Click="QuickCard_Click"
+                                        CornerRadius="{StaticResource ControlCornerRadius}">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Grid Width="40" Height="40" VerticalAlignment="Center">
+                                                <Border
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="8"
+                                                    Visibility="{x:Bind HasIcon, Converter={StaticResource CollapsedWhenTrue}}">
+                                                    <FontIcon
+                                                        FontSize="18"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Glyph="&#xE8B7;" />
+                                                </Border>
+                                                <Border
+                                                    CornerRadius="8"
+                                                    Visibility="{x:Bind HasIcon, Converter={StaticResource VisibleWhenTrue}}">
+                                                    <Border.Background>
+                                                        <ImageBrush
+                                                            ImageSource="{x:Bind IconPath, Converter={StaticResource PathToImageSource}}"
+                                                            Stretch="UniformToFill" />
+                                                    </Border.Background>
+                                                </Border>
+                                            </Grid>
+
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    Text="{x:Bind Name}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Text="{x:Bind Subtitle}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Text="{x:Bind LastPlayedText}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+
+                                    <!-- 选中高亮描边层 -->
+                                    <Border
+                                        BorderBrush="{ThemeResource SolarSelectedCardBorderBrush}"
+                                        BorderThickness="1.5"
+                                        CornerRadius="{StaticResource ControlCornerRadius}"
+                                        IsHitTestVisible="False"
+                                        Visibility="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+
+                                    <!-- 右侧快捷操作：一键启动 + 心形收藏 -->
+                                    <StackPanel
+                                        Margin="0,0,10,0"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Center"
+                                        Orientation="Horizontal"
+                                        Spacing="2">
+                                        <Button
+                                            Width="32"
+                                            Height="32"
+                                            Padding="0"
+                                            AutomationProperties.Name="立即启动"
+                                            Click="QuickCardLaunch_Click"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            ToolTipService.ToolTip="立即启动此版本">
+                                            <FontIcon
+                                                FontSize="13"
+                                                Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                Glyph="&#xE768;" />
+                                        </Button>
+
+                                        <Button
+                                            Width="32"
+                                            Height="32"
+                                            Padding="0"
+                                            AutomationProperties.Name="收藏"
+                                            Click="QuickCardFavorite_Click"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            ToolTipService.ToolTip="收藏 / 取消收藏">
+                                            <Grid>
+                                                <FontIcon
+                                                    FontSize="14"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Glyph="&#xEB51;"
+                                                    Visibility="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}" />
+                                                <FontIcon
+                                                    FontSize="14"
+                                                    Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                    Glyph="&#xEB52;"
+                                                    Visibility="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                            </Grid>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
 
                 <!-- 状态提示：InfoBar 是 WinUI 3 规定的行内提示控件 -->
                 <InfoBar

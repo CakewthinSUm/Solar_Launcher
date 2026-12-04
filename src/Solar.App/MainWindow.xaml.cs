@@ -196,6 +196,14 @@ public sealed partial class MainWindow : Window
 
     public void NavigateToAccounts() => NavigateTo(typeof(AccountsPage), null);
 
+    public void NavigateToSettings() => NavigateTo(typeof(SettingsPage), null);
+
+    public void NavigateToVersionSetup(string versionId) => NavigateTo(typeof(VersionSetupPage), versionId);
+
+    public void NavigateToModDownload() => NavigateTo(typeof(AddonDownloadPage), "mod");
+
+    public void NavigateToDownloadMinecraft() => NavigateTo(typeof(DownloadPage), "minecraft");
+
     private void ContentFrame_Navigated(object sender, NavigationEventArgs e)
     {
         AppTitleBar.IsBackButtonEnabled = ContentFrame.CanGoBack;
