@@ -1,3 +1,7 @@
+using System.Net;
+using System.Text.Json;
+using CmlLib.Core.Auth.Microsoft.Sessions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Solar.Core.Accounts;
 using Solar.Core.Paths;
 using Xunit;
@@ -236,5 +240,134 @@ public class AuthOptionsTests
     {
         var options = new AuthOptions { ClientId = clientId ?? "" };
         Assert.Equal(expected, options.IsConfigured);
+    }
+
+    [Fact]
+    public void AccountSerializerOptionsSupportsJEProfileRoundTrip()
+    {
+        var options = MicrosoftAuthService.CreateAccountSerializerOptions();
+        var profile = new JEProfile
+        {
+            UUID = "ba56e0247ec243f09f148e4a86ae76cc",
+            Username = "CakewthinSUm_35",
+        };
+
+        var json = JsonSerializer.Serialize(profile, options);
+        var roundTripped = JsonSerializer.Deserialize<JEProfile>(json, options);
+
+        Assert.NotNull(roundTripped);
+        Assert.Equal(profile.UUID, roundTripped!.UUID);
+        Assert.Equal(profile.Username, roundTripped.Username);
+    }
+}
+
+public class AvatarCacheServiceTests : IDisposable
+{
+    private readonly List<string> _tempDirs = new();
+
+    private AppPaths NewPaths()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "solar-avatar-" + Guid.NewGuid().ToString("N"));
+        _tempDirs.Add(dir);
+        return new AppPaths(dir);
+    }
+
+    public void Dispose()
+    {
+        foreach (var dir in _tempDirs)
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    private static byte[] FakePngBytes() => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01];
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("../evil")]
+    [InlineData("not-a-uuid")]
+    public async Task InvalidUuidReturnsNullWithoutHttpCalls(string? uuid)
+    {
+        var calls = 0;
+        var http = new HttpClient(new StubHandler(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        var sut = new AvatarCacheService(http, NewPaths(), NullLogger<AvatarCacheService>.Instance);
+
+        Assert.Null(sut.TryGetCachedPath(uuid));
+        Assert.Null(await sut.GetAvatarPathAsync(uuid));
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task FreshCacheHitSkipsNetwork()
+    {
+        var paths = NewPaths();
+        Directory.CreateDirectory(paths.Avatars);
+        var uuid = "ba56e024-7ec2-43f0-9f14-8e4a86ae76cc";
+        var cachedFile = Path.Combine(paths.Avatars, "ba56e0247ec243f09f148e4a86ae76cc.png");
+        await File.WriteAllBytesAsync(cachedFile, FakePngBytes());
+
+        var calls = 0;
+        var http = new HttpClient(new StubHandler(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        var sut = new AvatarCacheService(http, paths, NullLogger<AvatarCacheService>.Instance);
+
+        Assert.Equal(cachedFile, sut.TryGetCachedPath(uuid));
+        Assert.Equal(cachedFile, await sut.GetAvatarPathAsync(uuid));
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task FallsBackWhenPrimaryFailsAndRejectsNonPng()
+    {
+        var paths = NewPaths();
+        var requested = new List<string>();
+        var http = new HttpClient(new StubHandler(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            requested.Add(url);
+            if (url.Contains("mc-heads.net"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent("<html>error</html>"u8.ToArray()),
+                };
+            }
+
+            if (url.Contains("minotar.net"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(FakePngBytes()),
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        }));
+
+        var sut = new AvatarCacheService(http, paths, NullLogger<AvatarCacheService>.Instance);
+        var result = await sut.GetAvatarPathAsync("BA56E024-7EC2-43F0-9F14-8E4A86AE76CC");
+
+        Assert.NotNull(result);
+        Assert.True(File.Exists(result));
+        Assert.Equal(2, requested.Count);
+        Assert.Contains("mc-heads.net", requested[0]);
+        Assert.Contains("minotar.net", requested[1]);
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
     }
 }

@@ -25,6 +25,11 @@
                         x:Key="SolarLaunchButtonBackgroundDisabledBrush"
                         Color="{ThemeResource SystemFillColorSuccess}"
                         Opacity="0.35" />
+                    <LinearGradientBrush x:Key="SolarHeroGlowBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Offset="0" Color="#1AF59E0B" />
+                        <GradientStop Offset="0.65" Color="#00F59E0B" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="SolarSelectedCardBorderBrush" Color="{ThemeResource SystemAccentColor}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundBrush" Color="{ThemeResource SystemFillColorSuccess}" />
@@ -40,12 +45,19 @@
                         x:Key="SolarLaunchButtonBackgroundDisabledBrush"
                         Color="{ThemeResource SystemFillColorSuccess}"
                         Opacity="0.35" />
+                    <LinearGradientBrush x:Key="SolarHeroGlowBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Offset="0" Color="#14D97706" />
+                        <GradientStop Offset="0.65" Color="#00D97706" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="SolarSelectedCardBorderBrush" Color="{ThemeResource SystemAccentColor}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundPointerOverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundDisabledBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="SolarHeroGlowBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="SolarSelectedCardBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 

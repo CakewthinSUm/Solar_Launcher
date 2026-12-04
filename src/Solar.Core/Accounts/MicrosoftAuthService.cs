@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using CmlLib.Core.Auth.Microsoft;
 using CmlLib.Core.Auth.Microsoft.Sessions;
 using Microsoft.Extensions.Logging;
@@ -253,11 +255,13 @@ public sealed class MicrosoftAuthService(
 
             Directory.CreateDirectory(paths.Data);
 
-            // 使用 DPAPI 加密存储替代明文 JsonFileStorage，同时向后兼容读取旧版明文 msa-accounts.json
+            // 使用 DPAPI 加密存储替代明文 JsonFileStorage，同时向后兼容读取旧版明文 msa-accounts.json。
+            // DefaultSerializerOption 只带了 XboxGameJsonContext，缺 CmlLib 的 JEProfile 元数据，
+            // 叠加 DefaultJsonTypeInfoResolver 才能在静默刷新并落盘会话时不抛 NotSupportedException。
             var accountManager = new JsonXboxGameAccountManager(
                 new ProtectedJsonStorage(paths.MsaAccountsFile, logger),
                 JEGameAccount.FromSessionStorage,
-                JsonXboxGameAccountManager.DefaultSerializerOption);
+                CreateAccountSerializerOptions());
 
             var handler = new JELoginHandlerBuilder()
                 .WithLogger(logger)
@@ -515,6 +519,17 @@ public sealed class MicrosoftAuthService(
         }
 
         return new AccountException(AccountErrorKind.Unknown, ex.Message, ex);
+    }
+
+    internal static JsonSerializerOptions CreateAccountSerializerOptions()
+    {
+        var baseOptions = JsonXboxGameAccountManager.DefaultSerializerOption;
+        return new JsonSerializerOptions(baseOptions)
+        {
+            TypeInfoResolver = baseOptions.TypeInfoResolver is { } existing
+                ? JsonTypeInfoResolver.Combine(existing, new DefaultJsonTypeInfoResolver())
+                : new DefaultJsonTypeInfoResolver(),
+        };
     }
 }
 

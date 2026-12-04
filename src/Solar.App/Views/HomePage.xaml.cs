@@ -1,8 +1,11 @@
 using System.ComponentModel;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Solar.App.ViewModels;
+using Solar.Core.Versions;
 using Windows.UI.ViewManagement;
 
 namespace Solar.App.Views;
@@ -12,6 +15,7 @@ public sealed partial class HomePage : PageBase
     private Storyboard? _warningStoryboard;
     private RectangleGeometry? _warningClip;
     private bool _warningVisible;
+    private bool _syncingFilterBar;
 
     public HomePage() : this(App.GetService<HomeViewModel>())
     {
@@ -28,15 +32,55 @@ public sealed partial class HomePage : PageBase
         NoVersionWarning.Clip = _warningClip;
         NoVersionWarning.SizeChanged += (_, _) => UpdateWarningClip();
 
+        Loaded += HomePage_Loaded;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
     public new HomeViewModel ViewModel { get; }
 
+    private void HomePage_Loaded(object sender, RoutedEventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, SyncRecentFilterBar);
+    }
+
+    private void SyncRecentFilterBar()
+    {
+        var target = ViewModel.IsFavoritesFilter ? FavoritesFilterItem : RecentFilterItem;
+        if (ReferenceEquals(RecentFilterBar.SelectedItem, target))
+        {
+            return;
+        }
+
+        _syncingFilterBar = true;
+        try
+        {
+            RecentFilterBar.SelectedItem = target;
+        }
+        finally
+        {
+            _syncingFilterBar = false;
+        }
+    }
+
     private void GoToManage_Click(object sender, RoutedEventArgs e) =>
         (App.MainWindow as MainWindow)?.NavigateToManage();
 
-    private void ManageSelectedVersion_Click(object sender, RoutedEventArgs e)
+    private void GoToAccounts_Click(object sender, RoutedEventArgs e)
+    {
+        AccountFlyout.Hide();
+        (App.MainWindow as MainWindow)?.NavigateToAccounts();
+    }
+
+    private void GoToSettings_Click(object sender, RoutedEventArgs e) =>
+        (App.MainWindow as MainWindow)?.NavigateToSettings();
+
+    private void GoToDownload_Click(object sender, RoutedEventArgs e) =>
+        (App.MainWindow as MainWindow)?.NavigateToDownloadMinecraft();
+
+    private void GoToModDownload_Click(object sender, RoutedEventArgs e) =>
+        (App.MainWindow as MainWindow)?.NavigateToModDownload();
+
+    private void OpenVersionSetup_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel.SelectedVersion is { } version)
         {
@@ -44,10 +88,80 @@ public sealed partial class HomePage : PageBase
         }
     }
 
-    private void GoToAccounts_Click(object sender, RoutedEventArgs e) =>
-        (App.MainWindow as MainWindow)?.NavigateToAccounts();
+    private void AccountItem_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is HomeAccountItem item)
+        {
+            ViewModel.SwitchAccountCommand.Execute(item.Id);
+            AccountFlyout.Hide();
+        }
+    }
 
-    private void StatusInfoBar_Closed(Microsoft.UI.Xaml.Controls.InfoBar sender, Microsoft.UI.Xaml.Controls.InfoBarClosedEventArgs args) =>
+    private void VersionSwitcherFlyout_Opened(object sender, object e)
+    {
+        ViewModel.VersionSearchQuery = "";
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            VersionSearchBox.Focus(FocusState.Programmatic));
+    }
+
+    private void VersionFlyout_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is GameVersion version)
+        {
+            ViewModel.SelectVersionCommand.Execute(version);
+            VersionSwitcherFlyout.Hide();
+        }
+    }
+
+    private void VersionFlyoutFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: GameVersion version })
+        {
+            ViewModel.ToggleFavoriteCommand.Execute(version);
+        }
+    }
+
+    private void ManageFromFlyout_Click(object sender, RoutedEventArgs e)
+    {
+        VersionSwitcherFlyout.Hide();
+        (App.MainWindow as MainWindow)?.NavigateToManage();
+    }
+
+    private void RecentFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_syncingFilterBar || sender.SelectedItem?.Tag is not string tag)
+        {
+            return;
+        }
+
+        ViewModel.IsFavoritesFilter = tag == "favorites";
+    }
+
+    private void QuickCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: HomeVersionCardItem item })
+        {
+            ViewModel.SelectVersionCommand.Execute(item.Version);
+        }
+    }
+
+    private void QuickCardLaunch_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: HomeVersionCardItem item })
+        {
+            ViewModel.QuickLaunchVersionCommand.Execute(item.Version);
+        }
+    }
+
+    private void QuickCardFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: HomeVersionCardItem item })
+        {
+            ViewModel.ToggleFavoriteCommand.Execute(item.Version);
+        }
+    }
+
+    private void StatusInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args) =>
         ViewModel.StatusMessage = null;
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)

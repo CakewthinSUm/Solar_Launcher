@@ -8,25 +8,90 @@ using Solar.App.Formatting;
 using Solar.App.Services;
 using Solar.Core.Accounts;
 using Solar.Core.Download;
-using Solar.Core.Versions;
 using Solar.Core.Java;
 using Solar.Core.Launch;
+using Solar.Core.Memory;
 using Solar.Core.Paths;
 using Solar.Core.Settings;
+using Solar.Core.Versions;
 
 namespace Solar.App.ViewModels;
+
+/// <summary>主页最近/收藏快捷卡片的数据项。</summary>
+public sealed partial class HomeVersionCardItem : ObservableObject
+{
+    public HomeVersionCardItem(GameVersion version, bool isSelected, string lastPlayedText)
+    {
+        Version = version;
+        _isSelected = isSelected;
+        _isFavorite = version.IsFavorite;
+        LastPlayedText = lastPlayedText;
+    }
+
+    public GameVersion Version { get; }
+
+    public string Id => Version.Id;
+
+    public string Name => Version.Name;
+
+    public string Subtitle => $"{Version.MinecraftVersion} · {Version.DisplayLoader}{Version.IsolationBadge}";
+
+    public string? IconPath => Version.IconPath;
+
+    public bool HasIcon => Version.HasIcon;
+
+    public string LastPlayedText { get; }
+
+    [ObservableProperty]
+    private bool _isSelected;
+
+    [ObservableProperty]
+    private bool _isFavorite;
+}
+
+/// <summary>主页账户快捷切换列表的数据项。</summary>
+public sealed partial class HomeAccountItem : ObservableObject
+{
+    public HomeAccountItem(GameAccount account, bool isActive, string? avatarPath)
+    {
+        Account = account;
+        IsActive = isActive;
+        _avatarPath = avatarPath;
+    }
+
+    public GameAccount Account { get; }
+
+    public string Id => Account.Id;
+
+    public string Username => Account.Username;
+
+    public string Subtitle => HomeViewModel.FormatAccountSubtitle(Account.MicrosoftAccount, "微软正版账户");
+
+    public bool IsActive { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAvatar))]
+    private string? _avatarPath;
+
+    public bool HasAvatar => !string.IsNullOrEmpty(AvatarPath);
+}
 
 public sealed partial class HomeViewModel : ViewModelBase
 {
     /// <summary>下载与加载器会上报得很频繁，界面最多每 80ms 刷新一次。</summary>
     private const int UiSyncIntervalMs = 80;
 
+    private const int MaxQuickCards = 4;
+
     private readonly IVersionRepository _versions;
     private readonly IMinecraftFolderService _folders;
     private readonly IJavaDetector _javaDetector;
     private readonly IGameLaunchService _launchService;
     private readonly IAccountStore _accounts;
+    private readonly IAvatarCacheService _avatars;
     private readonly ISettingsService _settings;
+    private readonly IMemoryAllocationService _memory;
+    private readonly MinecraftPaths _paths;
     private readonly IDialogService _dialogs;
     private readonly TaskbarProgressService _taskbar;
     private readonly ILogger<HomeViewModel> _logger;
@@ -35,13 +100,21 @@ public sealed partial class HomeViewModel : ViewModelBase
     private CancellationTokenSource? _autoCollapseCts;
     private LaunchProgressTracker? _tracker;
     private long _lastUiSyncTimestamp;
+    private IReadOnlyList<JavaRuntime> _detectedJavas = [];
+    private string? _activeAccountEmail;
     private bool _suppressSelectionSave;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedVersion))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionName))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionMcText))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionLoaderText))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionIconPath))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionHasIcon))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionLastPlayedText))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionSummary))]
     [NotifyPropertyChangedFor(nameof(IsolationHint))]
     [NotifyPropertyChangedFor(nameof(IsolationStatus))]
-    [NotifyPropertyChangedFor(nameof(HasSelectedVersion))]
     private GameVersion? _SelectedVersion;
 
     [ObservableProperty]
@@ -49,6 +122,36 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _javaStatus = "未检测";
+
+    [ObservableProperty]
+    private string _javaCardBadge = "检测中";
+
+    [ObservableProperty]
+    private string _javaCardHeadline = "正在检测…";
+
+    [ObservableProperty]
+    private string _javaCardDetail = "";
+
+    [ObservableProperty]
+    private bool _hasJavaWarning;
+
+    [ObservableProperty]
+    private string _memoryModeBadge = "自动分配";
+
+    [ObservableProperty]
+    private string _memoryCardHeadline = "—";
+
+    [ObservableProperty]
+    private string _memoryCardDetail = "";
+
+    [ObservableProperty]
+    private string _selectedVersionModsText = "";
+
+    [ObservableProperty]
+    private bool _isFavoritesFilter;
+
+    [ObservableProperty]
+    private string _versionSearchQuery = "";
 
     [ObservableProperty]
     private bool _isLaunching;
@@ -93,7 +196,14 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSignedIn))]
+    [NotifyPropertyChangedFor(nameof(AccountSubtitle))]
     private string _accountSummary = "未登录";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveAccountAvatar))]
+    private string? _activeAccountAvatarPath;
+
+    public bool HasActiveAccountAvatar => !string.IsNullOrEmpty(ActiveAccountAvatarPath);
 
     public HomeViewModel(
         IVersionRepository versions,
@@ -101,7 +211,10 @@ public sealed partial class HomeViewModel : ViewModelBase
         IJavaDetector javaDetector,
         IGameLaunchService launchService,
         IAccountStore accounts,
+        IAvatarCacheService avatars,
         ISettingsService settings,
+        IMemoryAllocationService memory,
+        MinecraftPaths paths,
         IDialogService dialogs,
         TaskbarProgressService taskbar,
         ILogger<HomeViewModel> logger)
@@ -111,16 +224,26 @@ public sealed partial class HomeViewModel : ViewModelBase
         _javaDetector = javaDetector;
         _launchService = launchService;
         _accounts = accounts;
+        _avatars = avatars;
         _settings = settings;
+        _memory = memory;
+        _paths = paths;
         _dialogs = dialogs;
         _taskbar = taskbar;
         _logger = logger;
     }
 
-    public bool HasSelectedVersion => SelectedVersion is not null;
-
     /// <summary>没有登录账户时启动必定失败，提前在界面上标出来。</summary>
     public bool IsSignedIn => !string.IsNullOrEmpty(_accounts.ActiveAccountId);
+
+    public string AccountSubtitle => IsSignedIn
+        ? FormatAccountSubtitle(_activeAccountEmail, "微软正版")
+        : "点击登录";
+
+    internal static string FormatAccountSubtitle(string? microsoftAccount, string fallback) =>
+        !string.IsNullOrWhiteSpace(microsoftAccount) && microsoftAccount.Contains('@', StringComparison.Ordinal)
+            ? microsoftAccount.Trim()
+            : fallback;
 
     /// <summary>点了启动但一个版本都没有时，在卡片里给出警告。</summary>
     [ObservableProperty]
@@ -128,8 +251,42 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     public ObservableCollection<GameVersion> Versions { get; } = new();
 
+    public ObservableCollection<HomeVersionCardItem> QuickVersions { get; } = new();
+
+    public ObservableCollection<GameVersion> FilteredVersions { get; } = new();
+
+    public ObservableCollection<HomeAccountItem> Accounts { get; } = new();
+
     /// <summary>步骤条数据源；每次启动重建一次，进度事件只改条目的状态。</summary>
     public ObservableCollection<LaunchStageItem> LaunchStages { get; } = new();
+
+    public bool HasSelectedVersion => SelectedVersion is not null;
+
+    public bool HasVersions => Versions.Count > 0;
+
+    public bool HasQuickVersions => QuickVersions.Count > 0;
+
+    public bool IsQuickFavoritesEmpty => IsFavoritesFilter && QuickVersions.Count == 0 && Versions.Count > 0;
+
+    public bool HasFilteredVersions => FilteredVersions.Count > 0;
+
+    public bool HasAccounts => Accounts.Count > 0;
+
+    public string VersionCountBadge => $"{Versions.Count} 个版本";
+
+    public string SelectedVersionName => SelectedVersion?.Name ?? "还没有版本";
+
+    public string SelectedVersionMcText => SelectedVersion is { } instance
+        ? $"MC {instance.MinecraftVersion}"
+        : "";
+
+    public string SelectedVersionLoaderText => SelectedVersion?.DisplayLoader ?? "";
+
+    public string? SelectedVersionIconPath => SelectedVersion?.IconPath;
+
+    public bool SelectedVersionHasIcon => SelectedVersion?.HasIcon == true;
+
+    public string SelectedVersionLastPlayedText => FormatLastPlayed(SelectedVersion?.LastPlayedAt);
 
     public bool HasLaunchStats => !string.IsNullOrWhiteSpace(LaunchStats);
 
@@ -150,26 +307,38 @@ public sealed partial class HomeViewModel : ViewModelBase
     /// <summary>主页只展示隔离状态，修改统一在「管理 → 版本 → 设置」里做。</summary>
     public string IsolationStatus => SelectedVersion is not { } version
         ? "—"
-        : version.VersionIsolation ? "已隔离" : "未隔离";
+        : version.VersionIsolation ? "已隔离" : "共享目录";
 
     /// <summary>状态下方的一行说明，解释当前版本实际用哪份游戏目录。</summary>
     public string IsolationHint => SelectedVersion is not { } version
         ? ""
         : version.VersionIsolation
-            ? "游戏目录就是该版本的文件夹，存档与模组都在里面。"
-            : "与其它未开启隔离的版本共用存档、模组与配置，可在版本的设置页里修改。";
-
-    public override async Task OnNavigatedToAsync(object? parameter)
-    {
-        await RefreshAsync();
-    }
+            ? "独立游戏目录，存档与模组存放在该版本文件夹内。"
+            : "与其它未隔离版本共用 .minecraft 存档、模组与配置。";
 
     partial void OnSelectedVersionChanged(GameVersion? value)
     {
+        SyncQuickCardSelection();
+        UpdateEnvironmentInfo();
         if (!_suppressSelectionSave)
         {
             _ = _folders.SetSelectedVersionAsync(value?.Id);
         }
+    }
+
+    partial void OnIsFavoritesFilterChanged(bool value)
+    {
+        RebuildQuickVersions();
+    }
+
+    partial void OnVersionSearchQueryChanged(string value)
+    {
+        RebuildFilteredVersions();
+    }
+
+    public override async Task OnNavigatedToAsync(object? parameter)
+    {
+        await RefreshAsync();
     }
 
     [RelayCommand]
@@ -195,10 +364,13 @@ public sealed partial class HomeViewModel : ViewModelBase
                 }
             }
 
+            OnPropertyChanged(nameof(HasVersions));
+            OnPropertyChanged(nameof(VersionCountBadge));
+
             // 版本列表重载后，之前那次「没有版本」的警告不再适用
             IsNoVersionWarningOpen = false;
 
-            // 优先还原当前 MC 文件夹记忆的版本，其次保留页面先前选中的版本
+            // 优先还原当前 MC 文件夹记忆的版本，其次保留页面先前选中的版本，首次进入选最近游玩或收藏
             _suppressSelectionSave = true;
             try
             {
@@ -206,7 +378,10 @@ public sealed partial class HomeViewModel : ViewModelBase
                 {
                     SelectedVersion = Versions.FirstOrDefault(item => string.Equals(item.Id, storedId, StringComparison.Ordinal))
                                       ?? Versions.FirstOrDefault(item => string.Equals(item.Id, previousId, StringComparison.Ordinal))
-                                      ?? Versions.FirstOrDefault();
+                                      ?? Versions
+                                          .OrderByDescending(item => item.LastPlayedAt ?? DateTimeOffset.MinValue)
+                                          .ThenByDescending(item => item.IsFavorite)
+                                          .FirstOrDefault();
                 }
                 else if (SelectedVersion is { } selected)
                 {
@@ -223,10 +398,14 @@ public sealed partial class HomeViewModel : ViewModelBase
                 await _folders.SetSelectedVersionAsync(SelectedVersion?.Id);
             }
 
-            var runtimes = await _javaDetector.DetectAsync();
-            JavaStatus = runtimes.Count == 0
+            _detectedJavas = await _javaDetector.DetectAsync();
+            JavaStatus = _detectedJavas.Count == 0
                 ? "未找到 Java"
-                : $"已检测 {runtimes.Count} 个 Java · 推荐 Java {runtimes[0].MajorVersion}";
+                : $"已检测 {_detectedJavas.Count} 个 Java · 推荐 Java {_detectedJavas[0].MajorVersion}";
+
+            UpdateEnvironmentInfo();
+            RebuildQuickVersions();
+            RebuildFilteredVersions();
 
             await RefreshAccountAsync();
         }
@@ -246,8 +425,348 @@ public sealed partial class HomeViewModel : ViewModelBase
         var accounts = await _accounts.GetAllAsync();
         var active = accounts.FirstOrDefault(a => a.Id == _accounts.ActiveAccountId);
 
+        Accounts.Clear();
+        var items = new List<HomeAccountItem>(accounts.Count);
+        foreach (var account in accounts)
+        {
+            var cached = _avatars.TryGetCachedPath(account.Id);
+            var item = new HomeAccountItem(account, account.Id == _accounts.ActiveAccountId, cached);
+            Accounts.Add(item);
+            items.Add(item);
+        }
+
+        _activeAccountEmail = active?.MicrosoftAccount;
         AccountSummary = active is null ? "未登录" : active.Username;
+        ActiveAccountAvatarPath = active is null ? null : _avatars.TryGetCachedPath(active.Id);
         OnPropertyChanged(nameof(IsSignedIn));
+        OnPropertyChanged(nameof(AccountSubtitle));
+        OnPropertyChanged(nameof(HasAccounts));
+
+        if (items.Count > 0)
+        {
+            _ = LoadAccountAvatarsAsync(items);
+        }
+    }
+
+    private async Task LoadAccountAvatarsAsync(IReadOnlyList<HomeAccountItem> items)
+    {
+        try
+        {
+            foreach (var item in items)
+            {
+                var path = await _avatars.GetAvatarPathAsync(item.Id);
+                if (string.IsNullOrEmpty(path))
+                {
+                    continue;
+                }
+
+                item.AvatarPath = path;
+                if (item.Id == _accounts.ActiveAccountId)
+                {
+                    ActiveAccountAvatarPath = path;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "后台加载账户头像失败");
+        }
+    }
+
+    [RelayCommand]
+    private async Task SwitchAccountAsync(string? accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId) || accountId == _accounts.ActiveAccountId)
+        {
+            return;
+        }
+
+        try
+        {
+            await _accounts.SetActiveAsync(accountId);
+            await RefreshAccountAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "切换账户失败");
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void SelectVersion(GameVersion? version)
+    {
+        if (version is null || IsLaunchCardOpen)
+        {
+            return;
+        }
+
+        SelectedVersion = version;
+    }
+
+    [RelayCommand]
+    private async Task QuickLaunchVersionAsync(GameVersion? version)
+    {
+        if (version is null || IsLaunching)
+        {
+            return;
+        }
+
+        if (!IsLaunchCardOpen)
+        {
+            SelectedVersion = version;
+        }
+
+        await LaunchAsync();
+    }
+
+    [RelayCommand]
+    private async Task ToggleFavoriteAsync(GameVersion? version)
+    {
+        if (version is null)
+        {
+            return;
+        }
+
+        var next = !version.IsFavorite;
+        version.IsFavorite = next;
+
+        try
+        {
+            await _versions.SaveSettingsAsync(version);
+            RebuildQuickVersions();
+            RebuildFilteredVersions();
+        }
+        catch (Exception ex)
+        {
+            version.IsFavorite = !next;
+            _logger.LogError(ex, "更新收藏状态失败: {VersionId}", version.Id);
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenSelectedGameDirectory()
+    {
+        if (SelectedVersion is not { } version)
+        {
+            return;
+        }
+
+        try
+        {
+            var gameDir = _paths.ResolveGameDirectory(version.Id, version.VersionIsolation);
+            var target = Directory.Exists(gameDir) ? gameDir : _paths.MinecraftRoot;
+            Directory.CreateDirectory(target);
+            Process.Start(new ProcessStartInfo("explorer.exe", target) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "打开游戏目录失败: {VersionId}", version.Id);
+            ErrorMessage = $"无法打开游戏目录：{ex.Message}";
+        }
+    }
+
+    private void RebuildQuickVersions()
+    {
+        QuickVersions.Clear();
+
+        IEnumerable<GameVersion> query = Versions;
+        if (IsFavoritesFilter)
+        {
+            query = query.Where(v => v.IsFavorite);
+        }
+
+        var ordered = query
+            .OrderByDescending(v => v.LastPlayedAt ?? DateTimeOffset.MinValue)
+            .ThenByDescending(v => v.IsFavorite)
+            .ThenBy(v => v.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Take(MaxQuickCards);
+
+        foreach (var version in ordered)
+        {
+            QuickVersions.Add(new HomeVersionCardItem(
+                version,
+                version.Id == SelectedVersion?.Id,
+                FormatLastPlayed(version.LastPlayedAt)));
+        }
+
+        OnPropertyChanged(nameof(HasQuickVersions));
+        OnPropertyChanged(nameof(IsQuickFavoritesEmpty));
+    }
+
+    private void SyncQuickCardSelection()
+    {
+        var selectedId = SelectedVersion?.Id;
+        foreach (var item in QuickVersions)
+        {
+            item.IsSelected = item.Id == selectedId;
+        }
+    }
+
+    private void RebuildFilteredVersions()
+    {
+        FilteredVersions.Clear();
+
+        var keyword = VersionSearchQuery?.Trim() ?? "";
+        var ordered = Versions
+            .Where(v => string.IsNullOrEmpty(keyword)
+                        || v.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                        || v.MinecraftVersion.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                        || v.DisplayLoader.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                        || v.Id.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(v => v.IsFavorite)
+            .ThenByDescending(v => v.LastPlayedAt ?? DateTimeOffset.MinValue)
+            .ThenBy(v => v.Name, StringComparer.CurrentCultureIgnoreCase);
+
+        foreach (var version in ordered)
+        {
+            FilteredVersions.Add(version);
+        }
+
+        OnPropertyChanged(nameof(HasFilteredVersions));
+    }
+
+    private void UpdateEnvironmentInfo()
+    {
+        var version = SelectedVersion;
+        var modCount = version is null
+            ? 0
+            : MemoryAllocationService.CountMods(_paths.ResolveGameDirectory(version.Id, version.VersionIsolation));
+
+        SelectedVersionModsText = modCount > 0 ? $"{modCount} 个 Mod" : "";
+
+        UpdateJavaCard(version);
+        UpdateMemoryCard(version, modCount);
+    }
+
+    private void UpdateJavaCard(GameVersion? version)
+    {
+        if (!string.IsNullOrWhiteSpace(version?.JavaPath))
+        {
+            var path = version.JavaPath!;
+            var exists = File.Exists(path);
+            HasJavaWarning = !exists;
+            JavaCardBadge = exists ? "版本自定义" : "路径无效";
+            JavaCardHeadline = Path.GetFileName(path);
+            JavaCardDetail = exists ? path : $"找不到文件：{path}";
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_settings.Current.JavaPath))
+        {
+            var path = _settings.Current.JavaPath!;
+            var exists = File.Exists(path);
+            HasJavaWarning = !exists;
+            JavaCardBadge = exists ? "全局自定义" : "路径无效";
+            JavaCardHeadline = Path.GetFileName(path);
+            JavaCardDetail = exists ? path : $"找不到文件：{path}";
+            return;
+        }
+
+        if (_detectedJavas.Count > 0)
+        {
+            var primary = _detectedJavas[0];
+            HasJavaWarning = false;
+            JavaCardBadge = "已就绪";
+            JavaCardHeadline = $"Java {primary.MajorVersion} ({primary.Version})";
+            JavaCardDetail = $"已检测 {_detectedJavas.Count} 个运行时 · {(primary.Is64Bit ? "64 位" : "32 位")} · 启动时自动匹配";
+            return;
+        }
+
+        HasJavaWarning = true;
+        JavaCardBadge = "未找到";
+        JavaCardHeadline = "未找到可用 Java";
+        JavaCardDetail = "点击前往「设置」指定 Java 路径";
+    }
+
+    private void UpdateMemoryCard(GameVersion? version, int modCount)
+    {
+        var systemMemory = _memory.GetSystemMemory();
+
+        int effectiveMb;
+        if (version?.MaxMemoryMb is { } versionOverride)
+        {
+            MemoryModeBadge = "版本覆盖";
+            effectiveMb = MemoryAllocator.Clamp(versionOverride);
+        }
+        else if (_settings.Current.MemoryAllocationMode == MemoryAllocationMode.Manual)
+        {
+            MemoryModeBadge = "手动固定";
+            effectiveMb = MemoryAllocator.Clamp(_settings.Current.MaxMemoryMb);
+        }
+        else
+        {
+            MemoryModeBadge = "自动分配";
+            effectiveMb = MemoryAllocator.Recommend(systemMemory.TotalMb, systemMemory.AvailableMb, modCount);
+        }
+
+        MemoryCardHeadline = FormatMemoryDisplay(effectiveMb);
+
+        if (systemMemory.TotalMb > 0)
+        {
+            var parts = new List<string>(3)
+            {
+                $"物理 {FormatMemoryGb(systemMemory.TotalMb)}",
+                $"可用 {FormatMemoryGb(systemMemory.AvailableMb)}",
+            };
+            if (MemoryModeBadge == "自动分配" && modCount > 0)
+            {
+                parts.Add($"按 {modCount} 个 Mod 估算");
+            }
+
+            MemoryCardDetail = string.Join(" · ", parts);
+        }
+        else
+        {
+            MemoryCardDetail = modCount > 0
+                ? $"当前版本 {modCount} 个 Mod · 点击调整设置"
+                : "点击前往「设置」调整分配方式";
+        }
+    }
+
+    private static string FormatMemoryDisplay(int mb) => mb >= 1024
+        ? $"{mb / 1024.0:0.#} GB ({mb} MB)"
+        : $"{mb} MB";
+
+    private static string FormatMemoryGb(int mb) => mb >= 1024
+        ? $"{mb / 1024.0:0.#} GB"
+        : $"{mb} MB";
+
+    private static string FormatLastPlayed(DateTimeOffset? lastPlayed)
+    {
+        if (lastPlayed is not { } time)
+        {
+            return "尚未游玩";
+        }
+
+        var elapsed = DateTimeOffset.Now - time;
+        if (elapsed.TotalMinutes < 1)
+        {
+            return "刚刚";
+        }
+
+        if (elapsed.TotalHours < 1)
+        {
+            return $"{Math.Max(1, (int)elapsed.TotalMinutes)} 分钟前";
+        }
+
+        if (elapsed.TotalDays < 1)
+        {
+            return $"{Math.Max(1, (int)elapsed.TotalHours)} 小时前";
+        }
+
+        if (elapsed.TotalDays < 2)
+        {
+            return "昨天";
+        }
+
+        if (elapsed.TotalDays < 14)
+        {
+            return $"{(int)elapsed.TotalDays} 天前";
+        }
+
+        return time.ToLocalTime().ToString("yyyy/MM/dd");
     }
 
     [RelayCommand]
