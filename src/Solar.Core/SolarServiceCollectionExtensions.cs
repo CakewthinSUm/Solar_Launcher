@@ -49,6 +49,10 @@ public static class SolarServiceCollectionExtensions
         services.AddSingleton<IGameLaunchService, GameLaunchService>();
 
         services.AddHttpClient(CoreHttpClientName, ConfigureHttpClient);
+        services.AddSingleton<IAvatarCacheService>(sp => new AvatarCacheService(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(CoreHttpClientName),
+            sp.GetRequiredService<AppPaths>(),
+            sp.GetRequiredService<ILogger<AvatarCacheService>>()));
         services.AddSingleton<IVersionManifestService>(sp => new VersionManifestService(
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(CoreHttpClientName),
             sp.GetRequiredService<AppPaths>(),

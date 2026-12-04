@@ -31,6 +31,7 @@ public sealed class AppPaths
     public string DefaultMinecraft => Path.Combine(Root, ".minecraft");
 
     public string Logs => Path.Combine(Data, "logs");
+    public string Avatars => Path.Combine(Data, "avatars");
     public string SettingsFile => Path.Combine(Data, "settings.json");
     public string AccountsFile => Path.Combine(Data, "accounts.json");
 
