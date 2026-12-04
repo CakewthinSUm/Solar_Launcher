@@ -4,126 +4,319 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Solar.App.Services;
 using Solar.Core.Content;
+using Solar.Core.Paths;
+using Solar.Core.Versions;
 
 namespace Solar.App.ViewModels;
 
-/// <summary>「管理」下 Mods / 资源包 / 光影 三个分区的展示信息与导航键。</summary>
+/// <summary>「管理」下四个外部资源分区的展示信息与导航键。</summary>
 public sealed record ContentSectionInfo(ContentKind Kind, string Key, string Title, string Description)
 {
     public static IReadOnlyList<ContentSectionInfo> All { get; } =
     [
-        new(ContentKind.Mods, "mods", "Mods", "把 .jar 放进 .minecraft 下的 mods 文件夹"),
-        new(ContentKind.ResourcePacks, "resourcepacks", "资源包", "替换游戏的贴图、字体与音效"),
-        new(ContentKind.ShaderPacks, "shaderpacks", "光影", "需要配合 Iris / OptiFine 等光影加载器使用"),
+        new(ContentKind.Mods, "mods", "Mods", "管理当前版本游戏目录里的 .jar 模组，支持启用/禁用、导入与定位"),
+        new(ContentKind.ResourcePacks, "resourcepacks", "资源包", "管理当前版本游戏目录里的资源包（zip 或解压后的文件夹）"),
+        new(ContentKind.ShaderPacks, "shaderpacks", "光影", "管理当前版本游戏目录里的光影包（需要配合 Iris / OptiFine）"),
+        new(ContentKind.Saves, "saves", "存档", "查看、导入或管理当前版本游戏目录里的世界存档"),
     ];
 
     public static ContentSectionInfo FromKey(string? key) =>
         All.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase)) ?? All[0];
 }
 
+public sealed partial class ContentListItemViewModel(ContentPack pack, bool canToggle) : ObservableObject
+{
+    private readonly bool _canToggle = canToggle;
+
+    public ContentPack Pack { get; private set; } = pack;
+
+    public string DisplayName => Pack.DisplayName;
+
+    public string MetaText => Pack.MetaText;
+
+    public bool IsEnabled => Pack.IsEnabled;
+
+    public bool IsDisabled => Pack.IsDisabled;
+
+    public bool CanToggle => _canToggle && !Pack.IsDirectory;
+
+    public string ToggleButtonText => Pack.IsEnabled ? "禁用" : "启用";
+
+    public void Update(ContentPack updated)
+    {
+        Pack = updated;
+        OnPropertyChanged(nameof(DisplayName));
+        OnPropertyChanged(nameof(MetaText));
+        OnPropertyChanged(nameof(IsEnabled));
+        OnPropertyChanged(nameof(IsDisabled));
+        OnPropertyChanged(nameof(CanToggle));
+        OnPropertyChanged(nameof(ToggleButtonText));
+    }
+}
+
 /// <summary>
-/// 内容管理页：Mods、资源包、光影共用这一个视图模型，当前分区由页面顶部分区栏的导航参数决定。
-/// 列表直接读共享游戏目录（设置里的 .minecraft）下的对应文件夹，不区分版本与版本隔离，
-/// 文件系统就是唯一事实来源，用户手动往里放东西也能看到。
+/// 外部资源管理页视图模型：
+/// 与「版本」平级，读写当前「已激活版本」实际游戏目录下的 mods / resourcepacks / shaderpacks / saves。
+/// 顶部支持直接切换激活版本，与主页及版本列表同步。
 /// </summary>
 public sealed partial class ContentViewModel : ViewModelBase
 {
     private readonly IContentManager _content;
+    private readonly IVersionRepository _versions;
+    private readonly IMinecraftFolderService _folders;
+    private readonly MinecraftPaths _paths;
     private readonly IDialogService _dialogs;
     private readonly ILogger<ContentViewModel> _logger;
+
+    private readonly List<ContentPack> _allPacks = [];
+    private bool _suppressVersionChange;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SectionTitle))]
     [NotifyPropertyChangedFor(nameof(SectionDescription))]
     [NotifyPropertyChangedFor(nameof(ContentDirectory))]
+    [NotifyPropertyChangedFor(nameof(CanImportFiles))]
+    [NotifyPropertyChangedFor(nameof(CanImportFolder))]
+    [NotifyPropertyChangedFor(nameof(CanToggleEnabled))]
     [NotifyPropertyChangedFor(nameof(EmptyHint))]
     private ContentSectionInfo _section = ContentSectionInfo.All[0];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    [NotifyPropertyChangedFor(nameof(HasActiveVersion))]
+    [NotifyPropertyChangedFor(nameof(IsolationBadgeText))]
+    [NotifyPropertyChangedFor(nameof(ShowSharedContentNotice))]
+    [NotifyPropertyChangedFor(nameof(ContentDirectory))]
+    [NotifyPropertyChangedFor(nameof(CanImportFiles))]
+    [NotifyPropertyChangedFor(nameof(CanImportFolder))]
     [NotifyPropertyChangedFor(nameof(EmptyHint))]
-    private bool _hasItems;
+    private GameVersion? _activeVersion;
 
     [ObservableProperty]
-    private ContentPack? _selectedPack;
+    private string _activeFolderName = "";
+
+    [ObservableProperty]
+    private bool _hasNoVersions;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyHint))]
+    private string _searchText = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    private bool _hasItems;
 
     public ContentViewModel(
         IContentManager content,
+        IVersionRepository versions,
+        IMinecraftFolderService folders,
+        MinecraftPaths paths,
         IDialogService dialogs,
         ILogger<ContentViewModel> logger)
     {
         _content = content;
+        _versions = versions;
+        _folders = folders;
+        _paths = paths;
         _dialogs = dialogs;
         _logger = logger;
     }
 
-    public ObservableCollection<ContentPack> Packs { get; } = new();
+    public ObservableCollection<GameVersion> Versions { get; } = new();
+
+    public ObservableCollection<ContentListItemViewModel> Items { get; } = new();
 
     public string SectionTitle => Section.Title;
 
     public string SectionDescription => Section.Description;
 
-    /// <summary>当前分区的内容文件夹，显示给用户，方便手动去放文件。</summary>
-    public string ContentDirectory => _content.GetContentDirectory(Section.Kind);
+    public bool HasActiveVersion => ActiveVersion is not null;
+
+    public string IsolationBadgeText => ActiveVersion is null
+        ? ""
+        : ActiveVersion.VersionIsolation ? "已隔离" : "共享目录";
+
+    public bool ShowSharedContentNotice => ActiveVersion is { VersionIsolation: false };
+
+    public bool CanImportFiles => HasActiveVersion
+                                  && Section.Kind is ContentKind.Mods or ContentKind.ResourcePacks or ContentKind.ShaderPacks;
+
+    public bool CanImportFolder => HasActiveVersion
+                                   && Section.Kind is ContentKind.ResourcePacks or ContentKind.ShaderPacks or ContentKind.Saves;
+
+    public bool CanToggleEnabled => Section.Kind is ContentKind.Mods or ContentKind.ResourcePacks or ContentKind.ShaderPacks;
+
+    public string EffectiveGameDirectory => ActiveVersion is { } version
+        ? _paths.ResolveGameDirectory(version.Id, version.VersionIsolation)
+        : "";
+
+    /// <summary>当前激活版本对应内容文件夹的实际路径。</summary>
+    public string ContentDirectory => ActiveVersion is { } version
+        ? _content.GetContentDirectory(Section.Kind, _paths.ResolveGameDirectory(version.Id, version.VersionIsolation))
+        : "";
 
     public bool IsEmpty => !HasItems;
 
-    public string EmptyHint => "这个文件夹是空的，点「导入」把文件放进来。";
-
-    public override Task OnNavigatedToAsync(object? parameter)
+    public string EmptyHint
     {
-        Load(parameter as string);
-        return Task.CompletedTask;
-    }
-
-    /// <summary>切换分区后重新加载列表。</summary>
-    [RelayCommand]
-    private void Load(string? sectionKey = null)
-    {
-        if (sectionKey is not null)
+        get
         {
-            Section = ContentSectionInfo.FromKey(sectionKey);
-        }
-
-        ReloadPacks();
-    }
-
-    private void ReloadPacks()
-    {
-        Packs.Clear();
-        SelectedPack = null;
-        ErrorMessage = null;
-
-        try
-        {
-            foreach (var pack in _content.List(Section.Kind))
+            if (!HasActiveVersion)
             {
-                Packs.Add(pack);
+                return "还没有可管理的版本，先到「版本」创建一个。";
             }
 
-            HasItems = Packs.Count > 0;
+            if (!string.IsNullOrWhiteSpace(SearchText))
+            {
+                return "没有匹配当前搜索条件的内容。";
+            }
+
+            return Section.Kind switch
+            {
+                ContentKind.Mods => "mods 文件夹还是空的，点上方「导入文件」或去「下载 → Mod」安装。",
+                ContentKind.Saves => "saves 文件夹还是空的，进游戏创建世界或点上方「导入文件夹」。",
+                _ => "这个文件夹是空的，点上方按钮导入内容。",
+            };
+        }
+    }
+
+    public override async Task OnNavigatedToAsync(object? parameter)
+    {
+        if (parameter is string key)
+        {
+            Section = ContentSectionInfo.FromKey(key);
+        }
+
+        await InitializeAsync();
+    }
+
+    private async Task InitializeAsync()
+    {
+        try
+        {
+            IsBusy = true;
+            ErrorMessage = null;
+            StatusMessage = null;
+
+            var folder = _folders.GetActiveFolder();
+            ActiveFolderName = folder.Name;
+
+            var storedId = _folders.GetSelectedVersionId();
+            var all = await _versions.GetAllAsync();
+
+            _suppressVersionChange = true;
+            try
+            {
+                Versions.Clear();
+                foreach (var version in all)
+                {
+                    if (!version.IsHidden || string.Equals(version.Id, storedId, StringComparison.Ordinal))
+                    {
+                        Versions.Add(version);
+                    }
+                }
+
+                HasNoVersions = Versions.Count == 0;
+                ActiveVersion = Versions.FirstOrDefault(v => string.Equals(v.Id, storedId, StringComparison.Ordinal))
+                                ?? Versions.FirstOrDefault();
+            }
+            finally
+            {
+                _suppressVersionChange = false;
+            }
+
+            if (ActiveVersion is not null && !string.Equals(storedId, ActiveVersion.Id, StringComparison.Ordinal))
+            {
+                await _folders.SetSelectedVersionAsync(ActiveVersion.Id);
+            }
+
+            ReloadPacks();
         }
         catch (Exception ex)
         {
-            // 目录被占用或没有权限时不要让页面崩掉，只把错误显示出来
-            _logger.LogError(ex, "读取 {Kind} 目录失败", Section.Kind);
-            ErrorMessage = $"读取 {ContentFolders.GetFolderName(Section.Kind)} 失败：{ex.Message}";
-            HasItems = false;
+            _logger.LogError(ex, "初始化内容管理页失败");
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 
-    /// <summary>
-    /// 导入用户选中的文件或文件夹。同名条目已存在时问一次是否覆盖。
-    /// 页面负责弹出选择器，这里只处理复制与冲突。
-    /// </summary>
-    public async Task ImportAsync(IReadOnlyList<string> sourcePaths)
+    partial void OnActiveVersionChanged(GameVersion? value)
     {
-        if (sourcePaths.Count == 0)
+        if (_suppressVersionChange)
         {
             return;
         }
 
-        // 先整体校验一遍：有选错的文件就当场说明，不要复制一半再报错
+        if (value is not null)
+        {
+            _ = _folders.SetSelectedVersionAsync(value.Id);
+        }
+
+        StatusMessage = null;
+        ReloadPacks();
+    }
+
+    partial void OnSearchTextChanged(string value) => ApplyFilter();
+
+    /// <summary>刷新当前激活版本的该类内容列表。</summary>
+    [RelayCommand]
+    private void Load() => ReloadPacks();
+
+    private void ReloadPacks()
+    {
+        _allPacks.Clear();
+        ErrorMessage = null;
+
+        if (ActiveVersion is null)
+        {
+            ApplyFilter();
+            return;
+        }
+
+        try
+        {
+            _allPacks.AddRange(_content.List(Section.Kind, EffectiveGameDirectory));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取 {Kind} 目录失败", Section.Kind);
+            ErrorMessage = $"读取 {ContentFolders.GetFolderName(Section.Kind)} 失败：{ex.Message}";
+        }
+
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        Items.Clear();
+
+        var query = string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim();
+        var canToggle = CanToggleEnabled;
+
+        foreach (var pack in _allPacks)
+        {
+            if (query is not null
+                && !pack.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !pack.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            Items.Add(new ContentListItemViewModel(pack, canToggle));
+        }
+
+        HasItems = Items.Count > 0;
+    }
+
+    public async Task ImportAsync(IReadOnlyList<string> sourcePaths)
+    {
+        if (ActiveVersion is null || sourcePaths.Count == 0)
+        {
+            return;
+        }
+
         var accepted = new List<string>();
         var rejected = new List<string>();
         foreach (var source in sourcePaths)
@@ -140,9 +333,7 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         if (rejected.Count > 0)
         {
-            await _dialogs.ShowMessageAsync(
-                "有文件不能导入",
-                string.Join("\n", rejected.Distinct()));
+            await _dialogs.ShowMessageAsync("有文件不能导入", string.Join("\n", rejected.Distinct()));
         }
 
         if (accepted.Count == 0)
@@ -150,131 +341,137 @@ public sealed partial class ContentViewModel : ViewModelBase
             return;
         }
 
+        var gameDirectory = EffectiveGameDirectory;
         var imported = 0;
         var skipped = 0;
+        var overwriteAll = false;
 
-        try
+        foreach (var source in accepted)
         {
-            IsBusy = true;
-            ErrorMessage = null;
-
-            foreach (var source in accepted)
+            try
             {
-                var overwrite = false;
-                if (ExistsInTarget(source))
-                {
-                    overwrite = await _dialogs.ShowConfirmAsync(
-                        "已存在同名条目",
-                        $"{ContentFolders.GetFolderName(Section.Kind)} 里已经有“{Path.GetFileName(source)}”。\n要覆盖它吗？",
-                        "覆盖",
-                        "跳过");
-
-                    if (!overwrite)
-                    {
-                        skipped++;
-                        continue;
-                    }
-                }
-
-                await _content.ImportAsync(Section.Kind, source, overwrite);
+                await _content.ImportAsync(Section.Kind, gameDirectory, source, overwriteAll);
                 imported++;
             }
+            catch (IOException) when (!overwriteAll)
+            {
+                var name = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                var (confirmed, applyAll) = await _dialogs.ShowConfirmWithCheckBoxAsync(
+                    "目标已存在",
+                    $"“{name}”已经存在，要覆盖吗？",
+                    "对之后同名条目都执行覆盖",
+                    "覆盖",
+                    "跳过");
 
-            StatusMessage = imported == 0
-                ? "没有导入任何文件。"
-                : $"已导入 {imported} 项" + (skipped > 0 ? $"，跳过 {skipped} 项" : "");
+                if (!confirmed)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                overwriteAll = applyAll;
+                try
+                {
+                    await _content.ImportAsync(Section.Kind, gameDirectory, source, overwrite: true);
+                    imported++;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "覆盖导入失败: {Path}", source);
+                    ErrorMessage = ex.Message;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "导入内容失败: {Path}", source);
+                ErrorMessage = ex.Message;
+            }
         }
-        catch (Exception ex)
+
+        ReloadPacks();
+
+        if (imported > 0 || skipped > 0)
         {
-            _logger.LogError(ex, "导入内容失败");
-            await _dialogs.ShowMessageAsync("导入失败", ex.Message);
+            StatusMessage = skipped > 0
+                ? $"已导入 {imported} 项，跳过 {skipped} 项。"
+                : $"已导入 {imported} 项。";
         }
-        finally
-        {
-            IsBusy = false;
-            ReloadPacks();
-        }
-    }
-
-    private bool ExistsInTarget(string sourcePath)
-    {
-        var target = Path.Combine(
-            _content.GetContentDirectory(Section.Kind),
-            Path.GetFileName(sourcePath));
-
-        return File.Exists(target) || Directory.Exists(target);
     }
 
     [RelayCommand]
-    private async Task DeleteAsync(ContentPack? pack)
+    private void TogglePackEnabled(ContentListItemViewModel? item)
     {
-        if (pack is null)
-        {
-            return;
-        }
-
-        if (!await _dialogs.ShowConfirmAsync(
-                "删除",
-                $"确定要删除“{pack.Name}”吗？\n删除后无法恢复。",
-                "删除",
-                "取消"))
+        if (ActiveVersion is null || item is null || !CanToggleEnabled)
         {
             return;
         }
 
         try
         {
-            _content.Delete(Section.Kind, pack);
-            StatusMessage = $"已删除“{pack.Name}”";
+            ErrorMessage = null;
+            var updated = _content.SetEnabled(Section.Kind, EffectiveGameDirectory, item.Pack, !item.IsEnabled);
+            var index = _allPacks.IndexOf(item.Pack);
+            if (index >= 0)
+            {
+                _allPacks[index] = updated;
+            }
+
+            item.Update(updated);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "删除 {Name} 失败", pack.Name);
-            await _dialogs.ShowMessageAsync("删除失败", ex.Message);
-        }
-        finally
-        {
-            ReloadPacks();
+            _logger.LogError(ex, "切换启用状态失败: {Path}", item.Pack.FullPath);
+            ErrorMessage = ex.Message;
         }
     }
 
     [RelayCommand]
-    private void Reveal(ContentPack? pack)
+    private void Reveal(ContentListItemViewModel? item)
     {
-        if (pack is null)
+        if (item is not null)
         {
-            return;
-        }
-
-        try
-        {
-            _content.RevealInExplorer(pack);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "打开资源管理器失败");
-            ErrorMessage = "无法打开资源管理器：" + ex.Message;
+            _content.RevealInExplorer(item.Pack);
         }
     }
 
-    /// <summary>打开内容文件夹本身，方便用户把文件直接拖进去。</summary>
     [RelayCommand]
     private void OpenFolder()
     {
+        if (!string.IsNullOrEmpty(ContentDirectory))
+        {
+            _content.OpenDirectory(ContentDirectory, createIfMissing: true);
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteAsync(ContentListItemViewModel? item)
+    {
+        if (ActiveVersion is null || item is null)
+        {
+            return;
+        }
+
+        var warning = Section.Kind == ContentKind.Saves
+            ? $"确定要删除存档“{item.DisplayName}”吗？\n删除后无法恢复（将从磁盘永久删除）。"
+            : $"确定要删除“{item.DisplayName}”吗？";
+
+        if (!await _dialogs.ShowConfirmAsync("确认删除", warning, "删除", "取消"))
+        {
+            return;
+        }
+
         try
         {
-            var directory = _content.GetContentDirectory(Section.Kind);
-            Directory.CreateDirectory(directory);
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = directory,
-                UseShellExecute = true,
-            });
+            _content.Delete(Section.Kind, EffectiveGameDirectory, item.Pack);
+            _allPacks.Remove(item.Pack);
+            Items.Remove(item);
+            HasItems = Items.Count > 0;
+            StatusMessage = $"已删除 {item.DisplayName}";
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "打开内容文件夹失败");
-            ErrorMessage = "无法打开文件夹：" + ex.Message;
+            _logger.LogError(ex, "删除内容失败: {Path}", item.Pack.FullPath);
+            ErrorMessage = ex.Message;
         }
     }
 }

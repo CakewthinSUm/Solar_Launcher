@@ -29,6 +29,7 @@ public sealed class SettingsService(AppPaths paths) : ISettingsService
 
             // 透明解密 CurseForgeApiKey（同时向后兼容旧版明文配置）
             loaded.CurseForgeApiKey = DataProtection.UnprotectString(loaded.CurseForgeApiKey);
+            loaded.MinecraftFolders ??= [];
             Current = loaded;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -53,6 +54,16 @@ public sealed class SettingsService(AppPaths paths) : ISettingsService
                 MemoryAllocationMode = Current.MemoryAllocationMode,
                 MaxMemoryMb = Current.MaxMemoryMb,
                 MinecraftDirectory = Current.MinecraftDirectory,
+                ActiveFolderId = Current.ActiveFolderId,
+                MinecraftFolders = Current.MinecraftFolders
+                    .Select(f => new Paths.MinecraftFolder
+                    {
+                        Id = f.Id,
+                        Name = f.Name,
+                        Path = f.Path,
+                        SelectedVersionId = f.SelectedVersionId,
+                    })
+                    .ToList(),
                 JavaPath = Current.JavaPath,
                 ExtraJvmArguments = Current.ExtraJvmArguments,
                 ExtraGameArguments = Current.ExtraGameArguments,

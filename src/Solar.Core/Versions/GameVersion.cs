@@ -38,6 +38,9 @@ public sealed class VersionSettings
     /// <summary>是否收藏；用于版本列表的收藏夹分组。</summary>
     public bool IsFavorite { get; set; }
 
+    /// <summary>是否隐藏；隐藏的版本默认不出现在版本列表，也不参与常规分组。</summary>
+    public bool IsHidden { get; set; }
+
     /// <summary>版本隔离：开启后游戏目录就是该版本的版本文件夹。</summary>
     public bool VersionIsolation { get; set; }
 
@@ -46,6 +49,21 @@ public sealed class VersionSettings
 
     /// <summary>覆盖全局的内存上限（MB）。</summary>
     public int? MaxMemoryMb { get; set; }
+
+    /// <summary>单版本额外 JVM 参数，追加在全局额外参数之后。</summary>
+    public string? ExtraJvmArguments { get; set; }
+
+    /// <summary>单版本额外游戏参数，追加在全局额外参数之后。</summary>
+    public string? ExtraGameArguments { get; set; }
+
+    /// <summary>自定义游戏窗口宽度；与高度同时设置时覆盖默认 854×480。</summary>
+    public int? WindowWidth { get; set; }
+
+    /// <summary>自定义游戏窗口高度；与宽度同时设置时覆盖默认 854×480。</summary>
+    public int? WindowHeight { get; set; }
+
+    /// <summary>是否以全屏模式启动游戏。</summary>
+    public bool Fullscreen { get; set; }
 
     /// <summary>自定义游戏窗口标题；为空时保持默认（版本 id）。</summary>
     public string? CustomWindowTitle { get; set; }
@@ -127,6 +145,36 @@ public sealed class GameVersion : INotifyPropertyChanged
         set => Settings.MaxMemoryMb = value;
     }
 
+    public string? ExtraJvmArguments
+    {
+        get => Settings.ExtraJvmArguments;
+        set => Settings.ExtraJvmArguments = value;
+    }
+
+    public string? ExtraGameArguments
+    {
+        get => Settings.ExtraGameArguments;
+        set => Settings.ExtraGameArguments = value;
+    }
+
+    public int? WindowWidth
+    {
+        get => Settings.WindowWidth;
+        set => Settings.WindowWidth = value;
+    }
+
+    public int? WindowHeight
+    {
+        get => Settings.WindowHeight;
+        set => Settings.WindowHeight = value;
+    }
+
+    public bool Fullscreen
+    {
+        get => Settings.Fullscreen;
+        set => Settings.Fullscreen = value;
+    }
+
     public string? CustomWindowTitle
     {
         get => Settings.CustomWindowTitle;
@@ -163,6 +211,21 @@ public sealed class GameVersion : INotifyPropertyChanged
 
             Settings.IsFavorite = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsFavorite)));
+        }
+    }
+
+    public bool IsHidden
+    {
+        get => Settings.IsHidden;
+        set
+        {
+            if (Settings.IsHidden == value)
+            {
+                return;
+            }
+
+            Settings.IsHidden = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsHidden)));
         }
     }
 

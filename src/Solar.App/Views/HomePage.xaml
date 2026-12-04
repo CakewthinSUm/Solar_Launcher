@@ -55,19 +55,40 @@
                             </Button>
                         </Grid>
 
-                        <ComboBox
-                            Header="游戏版本"
-                            HorizontalAlignment="Stretch"
-                            DisplayMemberPath="Name"
-                            IsEnabled="{x:Bind ViewModel.IsLaunchCardOpen, Mode=OneWay, Converter={StaticResource InvertBool}}"
-                            ItemsSource="{x:Bind ViewModel.Versions, Mode=OneWay}"
-                            PlaceholderText="还没有版本"
-                            SelectedItem="{x:Bind ViewModel.SelectedVersion, Mode=TwoWay}" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ComboBox
+                                Grid.Column="0"
+                                Header="游戏版本"
+                                HorizontalAlignment="Stretch"
+                                DisplayMemberPath="Name"
+                                IsEnabled="{x:Bind ViewModel.IsLaunchCardOpen, Mode=OneWay, Converter={StaticResource InvertBool}}"
+                                ItemsSource="{x:Bind ViewModel.Versions, Mode=OneWay}"
+                                PlaceholderText="还没有版本"
+                                SelectedItem="{x:Bind ViewModel.SelectedVersion, Mode=TwoWay}" />
+
+                            <Button
+                                Grid.Column="1"
+                                VerticalAlignment="Bottom"
+                                Click="ManageSelectedVersion_Click"
+                                Content="版本设置"
+                                IsEnabled="{x:Bind ViewModel.HasSelectedVersion, Mode=OneWay}" />
+                        </Grid>
 
                         <TextBlock
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Text="{x:Bind ViewModel.SelectedVersionSummary, Mode=OneWay}" />
+
+                        <TextBlock
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="{x:Bind ViewModel.ActiveFolderSummary, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis" />
 
                         <!-- 版本隔离：主页只展示状态，修改统一在「管理 → 版本 → 设置」里做 -->
                         <Grid ColumnSpacing="12">
