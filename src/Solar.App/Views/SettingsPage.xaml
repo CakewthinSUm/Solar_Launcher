@@ -281,11 +281,11 @@
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Glyph="&#xE8B7;" />
                                 <StackPanel Grid.Column="1" Spacing="2">
-                                    <TextBlock Text="MC 文件夹（.minecraft）" />
+                                    <TextBlock Text="当前 MC 文件夹（.minecraft）" />
                                     <TextBlock
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Text="版本、库、资源与 Java 运行时都放在这里；可直接指向官方启动器的 .minecraft 以复用已有内容，留空则使用程序目录下的 .minecraft。"
+                                        Text="修改当前 MC 文件夹的路径；可在「管理」页添加或切换多个 MC 文件夹。留空则使用程序目录下的 .minecraft。"
                                         TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
@@ -320,6 +320,44 @@
                                 <Run Text="实际使用：" />
                                 <Run Text="{x:Bind ViewModel.EffectiveMinecraftDirectory, Mode=OneWay}" />
                             </TextBlock>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 全局额外启动参数 -->
+                    <Border Style="{StaticResource SolarCardStyle}">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Grid.Column="0"
+                                    VerticalAlignment="Center"
+                                    FontSize="18"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Glyph="&#xE756;" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock Text="全局额外启动参数" />
+                                    <TextBlock
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="对所有版本生效，单个版本的设置页中可继续追加或覆盖。"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBox
+                                Header="额外 JVM 参数"
+                                FontFamily="Consolas"
+                                PlaceholderText="例如：-XX:+UseG1GC"
+                                Text="{x:Bind ViewModel.ExtraJvmArguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                            <TextBox
+                                Header="额外游戏参数"
+                                FontFamily="Consolas"
+                                PlaceholderText="例如：--demo"
+                                Text="{x:Bind ViewModel.ExtraGameArguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

@@ -9,13 +9,14 @@
     mc:Ignorable="d">
 
     <!--
-        「管理」四个分区的切换栏。侧边栏只留「管理」一个入口，
-        分区切换改在页面内完成；Tag 就是导航参数里的分区键。
+        「管理」五个分区的切换栏：版本 / Mods / 资源包 / 光影 / 存档。
+        选中一个激活版本后，在外部四个资源分区直接管理它的实际游戏目录。
     -->
     <SelectorBar x:Name="Bar" SelectionChanged="Bar_SelectionChanged">
         <SelectorBarItem Tag="Versions" Text="版本" />
         <SelectorBarItem Tag="mods" Text="Mods" />
         <SelectorBarItem Tag="resourcepacks" Text="资源包" />
         <SelectorBarItem Tag="shaderpacks" Text="光影" />
+        <SelectorBarItem Tag="saves" Text="存档" />
     </SelectorBar>
 </UserControl>

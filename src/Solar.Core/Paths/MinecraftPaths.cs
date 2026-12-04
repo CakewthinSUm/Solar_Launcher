@@ -12,8 +12,23 @@ namespace Solar.Core.Paths;
 /// </summary>
 public sealed class MinecraftPaths(AppPaths paths, ISettingsService settings)
 {
-    /// <summary>当前设置指向的 MC 文件夹。</summary>
-    public string MinecraftRoot => paths.ResolveMinecraftDirectory(settings.Current.MinecraftDirectory);
+    /// <summary>当前激活的 MC 文件夹。</summary>
+    public string MinecraftRoot
+    {
+        get
+        {
+            var current = settings.Current;
+            if (current.MinecraftFolders.Count > 0)
+            {
+                var active = current.MinecraftFolders.FirstOrDefault(f =>
+                                 string.Equals(f.Id, current.ActiveFolderId, StringComparison.OrdinalIgnoreCase))
+                             ?? current.MinecraftFolders[0];
+                return paths.ResolveMinecraftDirectory(active.Path);
+            }
+
+            return paths.ResolveMinecraftDirectory(current.MinecraftDirectory);
+        }
+    }
 
     public string Versions => Path.Combine(MinecraftRoot, "versions");
     public string Libraries => Path.Combine(MinecraftRoot, "libraries");

@@ -30,6 +30,7 @@ public sealed class ServiceRegistrationTests : IDisposable
         });
 
         Assert.NotNull(provider.GetRequiredService<MinecraftPaths>());
+        Assert.NotNull(provider.GetRequiredService<IMinecraftFolderService>());
         Assert.NotNull(provider.GetRequiredService<IVersionRepository>());
         Assert.NotNull(provider.GetRequiredService<IVersionScanner>());
         Assert.NotNull(provider.GetRequiredService<IVersionCreationService>());

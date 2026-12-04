@@ -391,6 +391,47 @@ public class ArgumentBuilderTests
         Assert.Equal(["--version", "整合包：星辰"], args);
     }
 
+    [Fact]
+    public void PerVersionExtraArgumentsAndFullscreenAreApplied()
+    {
+        var context = CreateContext();
+        context.Settings.ExtraJvmArguments = "-Dglobal=1";
+        context.Settings.ExtraGameArguments = "--demo";
+        context.Game.ExtraJvmArguments = "-Dinstance=2";
+        context.Game.ExtraGameArguments = "--quickPlayMultiplayer play.example.com";
+        context = new LaunchContext
+        {
+            Game = context.Game,
+            Version = context.Version,
+            Paths = context.Paths,
+            Settings = context.Settings,
+            JavaPath = context.JavaPath,
+            JavaMajorVersion = context.JavaMajorVersion,
+            PlayerName = context.PlayerName,
+            Uuid = context.Uuid,
+            AccessToken = context.AccessToken,
+            GameDirectory = context.GameDirectory,
+            NativesDirectory = context.NativesDirectory,
+            AssetsDirectory = context.AssetsDirectory,
+            Resolution = (1920, 1080),
+            Fullscreen = true,
+            MaxMemoryMb = context.MaxMemoryMb,
+        };
+
+        var builder = new ArgumentBuilder();
+        var jvmArgs = builder.BuildJvmArguments(context);
+        var gameArgs = builder.BuildGameArguments(context);
+
+        Assert.Contains("-Dglobal=1", jvmArgs);
+        Assert.Contains("-Dinstance=2", jvmArgs);
+        Assert.Contains("--fullscreen", gameArgs);
+        Assert.Contains("--demo", gameArgs);
+        Assert.Contains("--quickPlayMultiplayer", gameArgs);
+        Assert.Contains("play.example.com", gameArgs);
+        Assert.Contains("1920", gameArgs);
+        Assert.Contains("1080", gameArgs);
+    }
+
     private sealed class TestSettings : ISettingsService
     {
         public LauncherSettings Current { get; } = new();

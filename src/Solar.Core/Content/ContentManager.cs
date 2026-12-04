@@ -7,20 +7,38 @@ public interface IContentManager
     /// <summary>列出共享游戏目录里某一类内容的全部条目。</summary>
     IReadOnlyList<ContentPack> List(ContentKind kind);
 
-    /// <summary>内容文件夹的实际路径；目录不存在时也会返回路径，调用方自行决定是否创建。</summary>
+    /// <summary>列出指定游戏目录里某一类内容的全部条目。</summary>
+    IReadOnlyList<ContentPack> List(ContentKind kind, string gameDirectory);
+
+    /// <summary>共享游戏目录下内容文件夹的实际路径。</summary>
     string GetContentDirectory(ContentKind kind);
 
+    /// <summary>指定游戏目录下内容文件夹的实际路径；目录不存在时也会返回路径。</summary>
+    string GetContentDirectory(ContentKind kind, string gameDirectory);
+
     /// <summary>
-    /// 把文件或文件夹放进内容目录。同名条目已存在时直接报错，
+    /// 把文件或文件夹放进共享内容目录。同名条目已存在时直接报错，
     /// 由调用方先问过用户是否覆盖，再走 <paramref name="overwrite"/> 重试。
     /// </summary>
     Task ImportAsync(ContentKind kind, string sourcePath, bool overwrite, CancellationToken ct = default);
 
-    /// <summary>删除条目。文件夹整体删除。</summary>
+    /// <summary>把文件或文件夹放进指定游戏目录的内容目录。</summary>
+    Task ImportAsync(ContentKind kind, string gameDirectory, string sourcePath, bool overwrite, CancellationToken ct = default);
+
+    /// <summary>删除共享内容目录里的条目。文件夹整体删除。</summary>
     void Delete(ContentKind kind, ContentPack pack);
+
+    /// <summary>删除指定游戏目录内容目录里的条目。文件夹整体删除。</summary>
+    void Delete(ContentKind kind, string gameDirectory, ContentPack pack);
+
+    /// <summary>启用或禁用文件条目（通过增删 <c>.disabled</c> 后缀），返回更新后的条目。</summary>
+    ContentPack SetEnabled(ContentKind kind, string gameDirectory, ContentPack pack, bool enabled);
 
     /// <summary>在资源管理器里定位该条目。</summary>
     void RevealInExplorer(ContentPack pack);
+
+    /// <summary>在资源管理器里打开指定目录（需要时自动创建）。</summary>
+    void OpenDirectory(string directoryPath, bool createIfMissing = true);
 
     /// <summary>
     /// 检查来源能否放进该类内容目录；不能时给出可直接展示给用户的原因。
@@ -30,20 +48,26 @@ public interface IContentManager
 }
 
 /// <summary>
-/// 内容管理：直接读写 MC 文件夹根下的 mods / resourcepacks / shaderpacks。
-/// <para>
-/// 暂不按版本管理：页面始终管理共享的那一份（未开启隔离的版本使用它）。
+/// 内容管理：按目标游戏目录（版本隔离目录或共享 MC 根目录）读写
+/// <c>mods</c> / <c>resourcepacks</c> / <c>shaderpacks</c> / <c>saves</c>。
 /// 不维护额外索引，文件系统就是唯一事实来源，用户手动往里放东西也能看到。
-/// </para>
 /// </summary>
 public sealed class ContentManager(MinecraftPaths paths) : IContentManager
 {
-    public string GetContentDirectory(ContentKind kind) =>
-        Path.Combine(paths.MinecraftRoot, ContentFolders.GetFolderName(kind));
+    private const string DisabledSuffix = ".disabled";
 
-    public IReadOnlyList<ContentPack> List(ContentKind kind)
+    public string GetContentDirectory(ContentKind kind) =>
+        GetContentDirectory(kind, paths.MinecraftRoot);
+
+    public string GetContentDirectory(ContentKind kind, string gameDirectory) =>
+        Path.Combine(gameDirectory, ContentFolders.GetFolderName(kind));
+
+    public IReadOnlyList<ContentPack> List(ContentKind kind) =>
+        List(kind, paths.MinecraftRoot);
+
+    public IReadOnlyList<ContentPack> List(ContentKind kind, string gameDirectory)
     {
-        var directory = GetContentDirectory(kind);
+        var directory = GetContentDirectory(kind, gameDirectory);
         if (!Directory.Exists(directory))
         {
             return [];
@@ -59,10 +83,18 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
                 continue;
             }
 
-            // 资源包与光影包可以是解压后的文件夹，mods 则只认文件（加载器不会读子目录）
             var isDirectory = Directory.Exists(path);
-            if (isDirectory ? kind == ContentKind.Mods : !IsPackFile(kind, path))
+            if (kind == ContentKind.Saves)
             {
+                // 存档只认解压后的世界文件夹
+                if (!isDirectory)
+                {
+                    continue;
+                }
+            }
+            else if (isDirectory ? kind == ContentKind.Mods : !IsPackFile(kind, path))
+            {
+                // 资源包与光影包可以是解压后的文件夹，mods 则只认文件（加载器不会读子目录）
                 continue;
             }
 
@@ -70,12 +102,21 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         }
 
         return result
-            .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(p => p.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
     }
 
+    public Task ImportAsync(
+        ContentKind kind,
+        string sourcePath,
+        bool overwrite,
+        CancellationToken ct = default) =>
+        ImportAsync(kind, paths.MinecraftRoot, sourcePath, overwrite, ct);
+
     public async Task ImportAsync(
         ContentKind kind,
+        string gameDirectory,
         string sourcePath,
         bool overwrite,
         CancellationToken ct = default)
@@ -94,7 +135,7 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         }
 
         var isSourceDirectory = Directory.Exists(normalizedSource);
-        var directory = GetContentDirectory(kind);
+        var directory = GetContentDirectory(kind, gameDirectory);
         Directory.CreateDirectory(directory);
 
         var target = Path.Combine(directory, entryName);
@@ -183,6 +224,12 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
             return true;
         }
 
+        if (kind == ContentKind.Saves)
+        {
+            error = "存档必须是解压后的世界文件夹。";
+            return false;
+        }
+
         if (!File.Exists(sourcePath))
         {
             error = "找不到该文件。";
@@ -198,11 +245,14 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         return true;
     }
 
-    public void Delete(ContentKind kind, ContentPack pack)
+    public void Delete(ContentKind kind, ContentPack pack) =>
+        Delete(kind, paths.MinecraftRoot, pack);
+
+    public void Delete(ContentKind kind, string gameDirectory, ContentPack pack)
     {
         // 只删内容目录里的条目：pack 来自列表，但仍做一次包含性检查，
         // 避免误传外部路径把别处的文件删掉。
-        var directory = GetContentDirectory(kind);
+        var directory = GetContentDirectory(kind, gameDirectory);
         if (!IsInside(directory, pack.FullPath))
         {
             throw new InvalidOperationException($"{pack.FullPath} 不在 {directory} 内，已拒绝删除。");
@@ -216,6 +266,48 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         {
             File.Delete(pack.FullPath);
         }
+    }
+
+    public ContentPack SetEnabled(ContentKind kind, string gameDirectory, ContentPack pack, bool enabled)
+    {
+        if (pack.IsDirectory || kind == ContentKind.Saves)
+        {
+            return pack;
+        }
+
+        var directory = GetContentDirectory(kind, gameDirectory);
+        if (!IsInside(directory, pack.FullPath))
+        {
+            throw new InvalidOperationException($"{pack.FullPath} 不在 {directory} 内，已拒绝修改。");
+        }
+
+        if (pack.IsEnabled == enabled)
+        {
+            return pack;
+        }
+
+        if (!File.Exists(pack.FullPath))
+        {
+            throw new FileNotFoundException($"找不到文件：{pack.FullPath}", pack.FullPath);
+        }
+
+        var targetPath = enabled
+            ? pack.FullPath[..^DisabledSuffix.Length]
+            : pack.FullPath + DisabledSuffix;
+
+        if (File.Exists(targetPath) || Directory.Exists(targetPath))
+        {
+            throw new IOException($"已存在同名文件：{Path.GetFileName(targetPath)}");
+        }
+
+        File.Move(pack.FullPath, targetPath);
+
+        return new ContentPack(
+            Path.GetFileName(targetPath),
+            targetPath,
+            IsDirectory: false,
+            GetSize(targetPath, isDirectory: false),
+            GetModified(targetPath));
     }
 
     public void RevealInExplorer(ContentPack pack)
@@ -241,6 +333,37 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         }
     }
 
+    public void OpenDirectory(string directoryPath, bool createIfMissing = true)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath))
+        {
+            return;
+        }
+
+        if (createIfMissing)
+        {
+            Directory.CreateDirectory(directoryPath);
+        }
+        else if (!Directory.Exists(directoryPath))
+        {
+            return;
+        }
+
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{directoryPath}\"",
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            // 资源管理器启动失败不影响主流程
+        }
+    }
+
     /// <summary>
     /// 各类型认的文件后缀。mods 里放的是 jar；资源包与光影包是 zip。
     /// 允许列表之外的文件（例如 Forge 的 .txt 说明）不显示，避免列表被杂物塞满。
@@ -251,6 +374,7 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         return kind switch
         {
             ContentKind.Mods => extension is ".jar" or ".zip" or ".disabled",
+            ContentKind.Saves => false,
             _ => extension is ".zip" or ".disabled",
         };
     }

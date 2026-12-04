@@ -3,8 +3,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Navigation;
 using Solar.App.ViewModels;
-using Solar.Core.Versions;
 
 namespace Solar.App.Views;
 
@@ -20,19 +20,18 @@ public sealed partial class VersionsPage : PageBase
         DataContext = viewModel;
         InitializeComponent();
 
-        // 与内容页一样不缓存：分区栏的选中项在重建时才能可靠地回到「版本」
-        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled;
-
-        // 「管理」点开默认落在版本分区
+        NavigationCacheMode = NavigationCacheMode.Disabled;
         SectionBar.SelectedKey = "Versions";
     }
 
     public new VersionsViewModel ViewModel { get; }
 
-    /// <summary>
-    /// 分区栏切到 Mods / 资源包 / 光影：仍在「管理」里，换成内容页即可。
-    /// 分区切换不播页面动画——它更像页内 tab，用入场动画整页飞进来会显得很跳。
-    /// </summary>
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        SectionBar.SelectedKey = "Versions";
+    }
+
     private void SectionBar_SectionSelected(object? sender, string key)
     {
         if (key == "Versions")
@@ -43,33 +42,110 @@ public sealed partial class VersionsPage : PageBase
         Frame.Navigate(typeof(ContentPage), key, new SuppressNavigationTransitionInfo());
     }
 
-    /// <summary>新建版本走创建页：那里能选版本、加载器与附加组件，并一次装完。</summary>
     private void NewVersion_Click(object sender, RoutedEventArgs e) =>
         Frame.Navigate(typeof(VersionCreatePage));
 
+    private async void AddFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is not { } window)
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id)
+            {
+                CommitButtonText = "选择此文件夹",
+            };
+
+            var folder = await picker.PickSingleFolderAsync();
+            if (!string.IsNullOrEmpty(folder?.Path))
+            {
+                await ViewModel.AddFolderAsync(folder.Path);
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = "无法打开文件夹选择器：" + ex.Message;
+        }
+    }
+
     private void SetupVersion_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: GameVersion version })
+        if (sender is FrameworkElement { DataContext: VersionListItemViewModel item })
         {
-            Frame.Navigate(typeof(VersionSetupPage), version.Id);
+            Frame.Navigate(typeof(VersionSetupPage), item.Id);
+        }
+    }
+
+    private void SelectVersion_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: VersionListItemViewModel item })
+        {
+            ViewModel.SelectVersionCommand.Execute(item);
+        }
+    }
+
+    private void OpenVersionFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: VersionListItemViewModel item })
+        {
+            ViewModel.OpenVersionFolderCommand.Execute(item);
+        }
+    }
+
+    private void ToggleHidden_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: VersionListItemViewModel item })
+        {
+            ViewModel.ToggleHiddenCommand.Execute(item);
         }
     }
 
     private void DeleteVersion_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: GameVersion version })
+        if (sender is FrameworkElement { DataContext: VersionListItemViewModel item })
         {
-            ViewModel.DeleteCommand.Execute(version);
+            ViewModel.DeleteCommand.Execute(item);
         }
     }
 
     /// <summary>列表里的心形按钮：切换收藏，条目会自己移动到收藏夹或移回原组。</summary>
     private void Favorite_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: GameVersion version })
+        if (sender is FrameworkElement { DataContext: VersionListItemViewModel item })
         {
-            ViewModel.ToggleFavoriteCommand.Execute(version);
+            ViewModel.ToggleFavoriteCommand.Execute(item);
         }
+    }
+
+    private void VersionRow_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (IsInsideButton(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
+        if (sender is FrameworkElement { DataContext: VersionListItemViewModel item })
+        {
+            ViewModel.SelectVersionCommand.Execute(item);
+        }
+    }
+
+    private static bool IsInsideButton(DependencyObject? element)
+    {
+        while (element is not null)
+        {
+            if (element is Button)
+            {
+                return true;
+            }
+
+            element = VisualTreeHelper.GetParent(element);
+        }
+
+        return false;
     }
 
     private void VersionRow_PointerEntered(object sender, PointerRoutedEventArgs e) =>

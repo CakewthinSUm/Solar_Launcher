@@ -36,6 +36,14 @@ public sealed partial class HomePage : PageBase
     private void GoToManage_Click(object sender, RoutedEventArgs e) =>
         (App.MainWindow as MainWindow)?.NavigateToManage();
 
+    private void ManageSelectedVersion_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedVersion is { } version)
+        {
+            (App.MainWindow as MainWindow)?.NavigateToVersionSetup(version.Id);
+        }
+    }
+
     private void GoToAccounts_Click(object sender, RoutedEventArgs e) =>
         (App.MainWindow as MainWindow)?.NavigateToAccounts();
 

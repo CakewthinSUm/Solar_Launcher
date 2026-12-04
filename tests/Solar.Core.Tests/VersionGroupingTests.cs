@@ -97,6 +97,40 @@ public class VersionGroupingTests
         Assert.DoesNotContain(groups, g => g.Kind == VersionGroupKind.Modable);
     }
 
+    [Fact]
+    public void HiddenVersionsAreExcludedByDefaultAndShownWhenRequested()
+    {
+        var visible = Version("1.21.4", ModLoader.Fabric);
+        var hidden = new GameVersion
+        {
+            Id = "1.12.2-old",
+            MinecraftVersion = "1.12.2",
+            Loader = ModLoader.Forge,
+            IsFavorite = true,
+            IsHidden = true,
+        };
+
+        var defaultGroups = VersionGrouping.Group([visible, hidden], includeHidden: false);
+        Assert.Equal([visible], Modable(defaultGroups));
+        Assert.Empty(Favorites(defaultGroups));
+        Assert.DoesNotContain(defaultGroups, g => g.Kind == VersionGroupKind.Hidden);
+
+        var withHidden = VersionGrouping.Group([visible, hidden], includeHidden: true);
+        var hiddenGroup = Assert.Single(withHidden, g => g.Kind == VersionGroupKind.Hidden);
+        Assert.Equal([hidden], hiddenGroup.Versions);
+    }
+
+    [Fact]
+    public void SearchQueryFiltersByIdVersionAndLoader()
+    {
+        var fabric = Version("survival", ModLoader.Fabric);
+        var vanilla = Version("1.20.1");
+
+        var filtered = VersionGrouping.Group([fabric, vanilla], includeHidden: false, searchQuery: "fab");
+        Assert.Equal([fabric], Modable(filtered));
+        Assert.DoesNotContain(filtered, g => g.Kind == VersionGroupKind.Regular);
+    }
+
     private static GameVersion Version(
         string id,
         ModLoader loader = ModLoader.Vanilla,

@@ -7,14 +7,10 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:views="using:Solar.App.Views"
     xmlns:controls="using:Solar.App.Views.Controls"
-    xmlns:conv="using:Solar.App.Converters"
-    xmlns:models="using:Solar.Core.Versions"
     xmlns:vm="using:Solar.App.ViewModels"
     mc:Ignorable="d">
 
     <Page.Resources>
-        <conv:VisibleWhenTrueConverter x:Key="VisibleWhenTrue" />
-
         <!-- 行悬停：透明画刷保证整行可命中，进入时换成浅色填充 -->
         <SolidColorBrush x:Key="VersionRowTransparentBrush" Color="Transparent" />
         <SolidColorBrush x:Key="VersionRowHoverBrush" Color="{ThemeResource SubtleFillColorSecondary}" />
@@ -24,9 +20,12 @@
     <Grid Padding="24,16,24,0" RowSpacing="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- 顶部分区栏（版本 / Mods / 资源包 / 光影 / 存档 同级） -->
         <Grid Grid.Row="0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -34,23 +33,21 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <!-- 分区栏兼任页面标题：版本是「管理」的默认分区，其余三项切到内容页 -->
             <StackPanel Grid.Column="0" Spacing="4">
                 <controls:ManageSectionBar x:Name="SectionBar" SectionSelected="SectionBar_SectionSelected" />
                 <TextBlock
                     Style="{StaticResource BodyTextBlockStyle}"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="每个版本可独立选择加载器与组件；MC 文件夹里已有的版本会自动列出。开启隔离后，该版本的文件夹就是游戏目录，存档与模组都在里面" />
+                    Text="选中一个当前版本后，即可在上方 Mods / 资源包 / 光影 / 存档 中直接管理该版本的目录"
+                    TextWrapping="Wrap" />
             </StackPanel>
 
-            <!-- MC 文件夹里的版本变化（例如刚用官方启动器装了一个）随时可重新扫描 -->
             <Button
                 Grid.Column="1"
                 VerticalAlignment="Center"
                 Command="{x:Bind ViewModel.ScanCommand}"
-                Content="刷新版本列表" />
+                Content="刷新" />
 
-            <!-- 新建版本统一走创建页：选版本、选加载器与附加组件、一次装完 -->
             <Button
                 Grid.Column="2"
                 VerticalAlignment="Center"
@@ -59,172 +56,296 @@
                 Style="{StaticResource AccentButtonStyle}" />
         </Grid>
 
+        <!-- MC 文件夹切换栏（对应 PCL 左侧多文件夹列表） -->
+        <Border Grid.Row="1" Style="{StaticResource SolarCardStyle}">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <FontIcon
+                    Grid.Column="0"
+                    VerticalAlignment="Center"
+                    FontSize="18"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Glyph="&#xE8B7;" />
+
+                <ComboBox
+                    Grid.Column="1"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="MC 文件夹"
+                    DisplayMemberPath="DisplayText"
+                    ItemsSource="{x:Bind ViewModel.Folders, Mode=OneWay}"
+                    SelectedItem="{x:Bind ViewModel.ActiveFolder, Mode=TwoWay}" />
+
+                <Button
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Click="AddFolder_Click"
+                    Content="添加文件夹" />
+
+                <DropDownButton
+                    Grid.Column="3"
+                    VerticalAlignment="Center"
+                    Content="文件夹">
+                    <DropDownButton.Flyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem
+                                Command="{x:Bind ViewModel.OpenActiveFolderCommand}"
+                                Text="打开文件夹" />
+                            <MenuFlyoutItem
+                                Command="{x:Bind ViewModel.RenameActiveFolderCommand}"
+                                Text="重命名别名…" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem
+                                Command="{x:Bind ViewModel.RemoveActiveFolderCommand}"
+                                IsEnabled="{x:Bind ViewModel.CanRemoveActiveFolder, Mode=OneWay}"
+                                Text="从列表移除" />
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+            </Grid>
+        </Border>
+
+        <!-- 搜索与过滤 -->
+        <StackPanel Grid.Row="2" Spacing="8">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBox
+                    Grid.Column="0"
+                    AutomationProperties.Name="搜索版本"
+                    PlaceholderText="搜索版本名称、版本号或加载器…"
+                    Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                <CheckBox
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Content="显示隐藏版本"
+                    IsChecked="{x:Bind ViewModel.ShowHidden, Mode=TwoWay}" />
+            </Grid>
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasErrorMessage, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                Severity="Error" />
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasNoVersions, Mode=OneWay}"
+                Message="当前 MC 文件夹还没有版本。点右上角「新建版本」创建，或在上方切换到已有版本的文件夹。"
+                Severity="Informational" />
+        </StackPanel>
 
         <!--
             页面级滚动：分组本身用 Expander 折叠，组内不再套 ScrollViewer，
             否则会出现嵌套滚动。版本数量级不大，ItemsControl 不虚拟化反而更稳。
         -->
         <ScrollViewer
-            Grid.Row="1"
+            Grid.Row="3"
             Padding="0,0,0,16"
             HorizontalScrollBarVisibility="Disabled"
             HorizontalScrollMode="Disabled"
             VerticalScrollBarVisibility="Auto"
             VerticalScrollMode="Auto">
-                <ItemsControl ItemsSource="{x:Bind ViewModel.Groups, Mode=OneWay}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Spacing="12" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
+            <ItemsControl ItemsSource="{x:Bind ViewModel.Groups, Mode=OneWay}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Spacing="12" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
 
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:VersionGroupViewModel">
-                            <Expander
-                                HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Stretch"
-                                IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
-                                Visibility="{x:Bind IsVisible, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                                <Expander.Header>
-                                    <Grid Padding="0,4" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:VersionGroupViewModel">
+                        <Expander
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
+                            Visibility="{x:Bind IsVisible, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                            <Expander.Header>
+                                <Grid Padding="0,4" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
 
-                                        <TextBlock
-                                            Grid.Column="0"
-                                            VerticalAlignment="Center"
-                                            AutomationProperties.HeadingLevel="Level2"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}"
-                                            Text="{x:Bind Title}" />
-
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            VerticalAlignment="Center"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="{x:Bind CountText, Mode=OneWay}" />
-                                    </Grid>
-                                </Expander.Header>
-
-                                <StackPanel Spacing="0">
-                                    <!-- 只有收藏夹会在为空时仍然显示，所以这条提示也只会出现在收藏夹里 -->
                                     <TextBlock
-                                        Margin="12,4,12,8"
+                                        Grid.Column="0"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.HeadingLevel="Level2"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        Text="{x:Bind Title}" />
+
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Text="还没有收藏的版本。点版本右侧的心形即可收藏。"
-                                        TextWrapping="Wrap"
-                                        Visibility="{x:Bind IsEmpty, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                        Text="{x:Bind CountText, Mode=OneWay}" />
+                                </Grid>
+                            </Expander.Header>
 
-                                    <ItemsControl ItemsSource="{x:Bind Versions, Mode=OneWay}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <StackPanel Spacing="0" />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
+                            <StackPanel Spacing="0">
+                                <!-- 只有收藏夹会在为空时仍然显示，所以这条提示也只会出现在收藏夹里 -->
+                                <TextBlock
+                                    Margin="12,4,12,8"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="还没有收藏的版本。点版本右侧的心形即可收藏。"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind IsEmpty, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
 
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="models:GameVersion">
-                                                <Border
-                                                    Padding="12,8"
-                                                    Background="{StaticResource VersionRowTransparentBrush}"
-                                                    CornerRadius="{StaticResource ControlCornerRadius}"
-                                                    PointerEntered="VersionRow_PointerEntered"
-                                                    PointerExited="VersionRow_PointerExited"
-                                                    PointerMoved="VersionRow_PointerMoved">
-                                                    <Grid ColumnSpacing="12">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto" />
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
+                                <ItemsControl ItemsSource="{x:Bind Versions, Mode=OneWay}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Spacing="0" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
 
-                                                        <!-- 版本图标：Border.Background + ImageBrush 才能按 CornerRadius 裁剪圆角 -->
-                                                        <Grid
-                                                            Grid.Column="0"
-                                                            Width="36"
-                                                            Height="36"
-                                                            VerticalAlignment="Center">
-                                                            <Border
-                                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                                CornerRadius="6"
-                                                                Visibility="{x:Bind HasIcon, Converter={StaticResource CollapsedWhenTrue}}">
-                                                                <FontIcon
-                                                                    FontSize="18"
-                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                    Glyph="&#xE8B7;" />
-                                                            </Border>
-                                                            <Border
-                                                                CornerRadius="6"
-                                                                Visibility="{x:Bind HasIcon, Converter={StaticResource VisibleWhenTrue}}">
-                                                                <Border.Background>
-                                                                    <ImageBrush
-                                                                        ImageSource="{x:Bind IconPath, Converter={StaticResource PathToImageSource}}"
-                                                                        Stretch="UniformToFill" />
-                                                                </Border.Background>
-                                                            </Border>
-                                                        </Grid>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:VersionListItemViewModel">
+                                            <Border
+                                                Padding="12,8"
+                                                Background="{StaticResource VersionRowTransparentBrush}"
+                                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                                PointerEntered="VersionRow_PointerEntered"
+                                                PointerExited="VersionRow_PointerExited"
+                                                PointerMoved="VersionRow_PointerMoved"
+                                                PointerPressed="VersionRow_PointerPressed">
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
 
-                                                        <StackPanel Grid.Column="1" Spacing="2">
+                                                    <!-- 版本图标 -->
+                                                    <Grid
+                                                        Grid.Column="0"
+                                                        Width="36"
+                                                        Height="36"
+                                                        VerticalAlignment="Center">
+                                                        <Border
+                                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                            CornerRadius="6"
+                                                            Visibility="{x:Bind HasIcon, Converter={StaticResource CollapsedWhenTrue}}">
+                                                            <FontIcon
+                                                                FontSize="18"
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                Glyph="&#xE8B7;" />
+                                                        </Border>
+                                                        <Border
+                                                            CornerRadius="6"
+                                                            Visibility="{x:Bind HasIcon, Converter={StaticResource VisibleWhenTrue}}">
+                                                            <Border.Background>
+                                                                <ImageBrush
+                                                                    ImageSource="{x:Bind IconPath, Converter={StaticResource PathToImageSource}}"
+                                                                    Stretch="UniformToFill" />
+                                                            </Border.Background>
+                                                        </Border>
+                                                    </Grid>
+
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
                                                             <TextBlock
+                                                                VerticalAlignment="Center"
                                                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                                                 Text="{x:Bind Name}"
                                                                 TextTrimming="CharacterEllipsis" />
-                                                            <TextBlock
-                                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}">
-                                                                <Run Text="{x:Bind MinecraftVersion}" />
-                                                                <Run Text=" · " />
-                                                                <Run Text="{x:Bind DisplayLoader}" />
-                                                                <Run Text="{x:Bind IsolationBadge}" />
-                                                            </TextBlock>
+                                                            <Border
+                                                                Padding="6,1"
+                                                                VerticalAlignment="Center"
+                                                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                CornerRadius="4"
+                                                                Visibility="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                                                <TextBlock
+                                                                    FontSize="11"
+                                                                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                                    Text="当前" />
+                                                            </Border>
                                                         </StackPanel>
 
-                                                        <!-- 列表项内的操作按钮，点击由页面代码转发给 ViewModel -->
-                                                        <StackPanel
-                                                            Grid.Column="2"
-                                                            VerticalAlignment="Center"
-                                                            Orientation="Horizontal"
-                                                            Spacing="8">
-                                                            <!-- 心形快捷收藏：未收藏是轮廓，已收藏是实心 -->
-                                                            <Button
-                                                                Width="32"
-                                                                Height="32"
-                                                                Padding="0"
-                                                                AutomationProperties.Name="收藏"
-                                                                Background="Transparent"
-                                                                BorderThickness="0"
-                                                                Click="Favorite_Click"
-                                                                ToolTipService.ToolTip="收藏 / 取消收藏">
-                                                                <Grid>
-                                                                    <FontIcon
-                                                                        FontSize="16"
-                                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                        Glyph="&#xEB51;"
-                                                                        Visibility="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}" />
-                                                                    <FontIcon
-                                                                        FontSize="16"
-                                                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                                                                        Glyph="&#xEB52;"
-                                                                        Visibility="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                                                </Grid>
-                                                            </Button>
+                                                        <TextBlock
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                            <Run Text="{x:Bind MinecraftVersion}" />
+                                                            <Run Text=" · " />
+                                                            <Run Text="{x:Bind DisplayLoader}" />
+                                                            <Run Text="{x:Bind IsolationBadge}" />
+                                                        </TextBlock>
+                                                    </StackPanel>
 
-                                                            <Button Click="SetupVersion_Click" Content="设置" />
-                                                            <Button Click="DeleteVersion_Click" Content="删除" />
-                                                        </StackPanel>
-                                                    </Grid>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-                            </Expander>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                                                    <!-- 操作按钮 -->
+                                                    <StackPanel
+                                                        Grid.Column="2"
+                                                        VerticalAlignment="Center"
+                                                        Orientation="Horizontal"
+                                                        Spacing="8">
+                                                        <Button
+                                                            Width="32"
+                                                            Height="32"
+                                                            Padding="0"
+                                                            AutomationProperties.Name="收藏"
+                                                            Background="Transparent"
+                                                            BorderThickness="0"
+                                                            Click="Favorite_Click"
+                                                            ToolTipService.ToolTip="收藏 / 取消收藏">
+                                                            <Grid>
+                                                                <FontIcon
+                                                                    FontSize="16"
+                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                    Glyph="&#xEB51;"
+                                                                    Visibility="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}" />
+                                                                <FontIcon
+                                                                    FontSize="16"
+                                                                    Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                                    Glyph="&#xEB52;"
+                                                                    Visibility="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                                            </Grid>
+                                                        </Button>
+
+                                                        <Button
+                                                            Click="SelectVersion_Click"
+                                                            Content="设为当前"
+                                                            Visibility="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}" />
+
+                                                        <Button Click="SetupVersion_Click" Content="设置" />
+
+                                                        <Button
+                                                            Width="32"
+                                                            Height="32"
+                                                            Padding="0"
+                                                            AutomationProperties.Name="更多操作"
+                                                            ToolTipService.ToolTip="更多操作">
+                                                            <FontIcon FontSize="14" Glyph="&#xE712;" />
+                                                            <Button.Flyout>
+                                                                <MenuFlyout>
+                                                                    <MenuFlyoutItem Click="SelectVersion_Click" Text="设为当前版本" />
+                                                                    <MenuFlyoutItem Click="OpenVersionFolder_Click" Text="打开游戏目录" />
+                                                                    <MenuFlyoutItem Click="ToggleHidden_Click" Text="{x:Bind HiddenMenuText, Mode=OneWay}" />
+                                                                    <MenuFlyoutSeparator />
+                                                                    <MenuFlyoutItem Click="DeleteVersion_Click" Text="删除版本" />
+                                                                </MenuFlyout>
+                                                            </Button.Flyout>
+                                                        </Button>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Expander>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
         </ScrollViewer>
     </Grid>
 </views:PageBase>
