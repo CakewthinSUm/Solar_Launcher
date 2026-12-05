@@ -12,7 +12,7 @@ Native Windows 11 UI · Portable, no install · Version isolation · Microsoft a
 
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![WinUI 3](https://img.shields.io/badge/WinUI-3%20%2F%20Windows%20App%20SDK%201.8-0067C0?logo=windows&logoColor=white)](https://learn.microsoft.com/windows/apps/winui/winui3/)
-[![Version](https://img.shields.io/badge/version-0.1.1--beta-2ea44f)](../../releases)
+[![Version](https://img.shields.io/badge/version-0.2.3--beta-2ea44f)](../../releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%201809%2B-0078D4?logo=windows&logoColor=white)](#-getting-started)
 
 [Download](../../releases) · [Features](#-features) · [Screenshots](#-screenshots) · [Development](#-development) · [Roadmap](#-roadmap)
@@ -26,30 +26,36 @@ Native Windows 11 UI · Portable, no install · Version isolation · Microsoft a
 ## ✨ Features
 
 ### 🎮 Version management
-Each version can use its own Minecraft version and mod loader, independently. Versions already in your MC folder are **listed automatically** — no import step and no re-download.
+Supports **multiple MC folders** (add, switch, rename aliases, open, and remove `.minecraft` directories). Each version can use its own Minecraft version and mod loader independently, and versions already in your MC folder are **automatically scanned and listed** — no import step and no re-download.
 
-Pick a version on the Download page to jump straight into creation and install the loader, OptiFine, Fabric API, and other components in one go.
+Search by name/version/loader, filter by loader, **favorite versions** (pinned to the top and accessible from Home quick-switch), **hide versions** (viewable via "Show hidden versions"), and customize version icons. Pick a version on the Download page to jump straight into creation and install the loader, OptiFine, Fabric API, and other components in one go.
 
 | Version list | Create version |
 | :---: | :---: |
 | ![Versions](docs/images/instances.png) | ![Create version](docs/images/instance-create.png) |
 
-### 📦 Version isolation
+### 📦 Version isolation & setup
 Matches PCL: one version folder is one version. With isolation on, that folder **is the game directory** (`.minecraft/versions/<version-id>`). Saves, mods, and configs live there, so a Fabric version and a Forge version can coexist without conflicts.
 
 Toggling isolation only flips a switch; existing files are not moved. When enabling it, you can copy `mods` / `config` / `saves` / `resourcepacks` from the MC folder root; existing files are never overwritten.
 
 `assets` and `libraries` are always shared and unaffected by isolation. Version settings live in `versions/<id>/.solar/version.json` and travel with the version folder.
 
-![Instance settings](docs/images/instance-settings.png)
+On each version's setup page, you can also quickly open subdirectories, favorite or hide the version, override the **Java path** and **max memory**, set a custom window title, configure **window resolution and fullscreen**, append **per-version extra JVM / game launch arguments**, rename the version ID (renaming the folder, JSON, and jar together), pick a custom icon, and **migrate settings from PCL (`PCL\Setup.ini`)** (favorites, isolation, and custom icons) — all auto-saved.
 
-### 🚀 Launch and progress
-When you hit Launch, the button expands into a progress card at the bottom: the step list advances through "Resolve version → Install missing files → Install loader → Launch game", and the download stage shows the current file, completed count, and overall progress. Failures are shown directly in the card with retry or cancel — no modal dialog hiding the details. If you have no versions, the card tells you to create one first.
+| Instance settings | Window, arguments & migration |
+| :---: | :---: |
+| ![Instance settings](docs/images/instance-settings.png) | ![Advanced instance settings](docs/images/instance-settings-advanced.png) |
+
+### 🚀 Home, launch, and progress
+The Home page uses a **Hero focus card** and runtime summary layout: a top **Microsoft account capsule** with quick account switching, a Hero card displaying the selected version's icon, last played time, metadata badges, quick actions (Settings / Directory / Mod), and a searchable version switcher flyout; **Java runtime** and **Memory allocation** summary cards below; and a **Recent & Favorites** quick-switch grid with one-click launch and favorite toggles.
+
+When you hit Launch, the bottom `LaunchDock` expands into a progress card: the step list advances through "Resolve version → Install missing files → Install loader → Launch game", and the download stage shows the current file, completed count, and overall progress. Failures are shown directly in the card with retry or cancel — no modal dialog hiding the details. If you have no versions, the card tells you to create one first.
 
 Download and launch progress are mirrored in the taskbar progress bar, and the taskbar flashes when the game starts. Once the game window actually appears, the launcher follows Settings → After game launch: do nothing (default), minimize, or close. If the game process exits early, the launcher stays visible and shows the error.
 
 ### ⚙️ Settings
-The Settings page manages the MC folder, the default isolation for new versions, the Java path, download sources, and the after-launch behavior. If you leave with unsaved changes, it asks Save / Don't save / Cancel; Reset at the bottom restores all defaults (applied after saving).
+Follows WinUI 3 settings card conventions to manage memory allocation mode, download thread count, after-launch behavior, default isolation for new versions, **game language** (written to `options.txt` on first launch), current MC folder, **global extra JVM / game launch arguments**, Java path, and Minecraft / Mod download sources. A fixed bottom bar indicates unsaved changes; leaving with unsaved changes asks Save / Don't save / Cancel, and Reset restores all defaults (applied after saving).
 
 ### ⬇️ Downloads
 The version list comes from Mojang's official manifest. Search by version string and filter by release type (release / snapshot / pre-release / old beta / old alpha) and release year; select one to create a version.
@@ -74,6 +80,16 @@ The detail page shows the description, screenshots, and all historical versions.
 | :---: | :---: |
 | ![Mods](docs/images/mod-download.png) | ![Mod detail](docs/images/mod-detail.png) |
 
+| Install dialog | Shaders |
+| :---: | :---: |
+| ![Install dialog](docs/images/addon-install-dialog.png) | ![Shaders](docs/images/shader-download.png) |
+
+| Modpacks | Resource packs |
+| :---: | :---: |
+| ![Modpacks](docs/images/modpack-download.png) | ![Resource packs](docs/images/resourcepack-download.png) |
+
+![Data packs](docs/images/datapack-download.png)
+
 ### 🧩 Mod loaders
 Supports **Fabric / Quilt / Forge / NeoForge**, plus add-ons such as **OptiFine**, **LiteLoader**, **Fabric API**, and **OptiFabric**.
 
@@ -86,19 +102,20 @@ Supports **Fabric / Quilt / Forge / NeoForge**, plus add-ons such as **OptiFine*
 
 Forge / NeoForge installers are not simple archives: they run processors (renaming the vanilla jar, applying binary patches) to produce a usable client artifact. Those processors run under Java, and their arguments mix three placeholder forms — `{KEY}` data table references, `[group:artifact:version@ext]` inline Maven coordinates, and `'literal'` single-quoted strings — all handled in `LoaderInstaller`.
 
-Installation happens **on the instance's first launch**, not at creation — the installer can download hundreds of MB, and blocking instance creation on it is a bad experience.
+Installation happens **during version creation**; only interrupted or incomplete versions catch up on their first launch.
 
 ### 🗂️ Content management
-Under "Manage", the launcher reads and writes the instance's actual game directory:
+"Manage" shares a unified top section bar (**Instances / Mods / Resource packs / Shaders / Saves**). Using the current-version quick-switch bar, it reads and writes the selected version's actual game directory (its own version folder when isolated, or the shared MC folder root with a notice when unisolated):
 
 | Sub-item | Contents |
 | --- | --- |
-| **Instances** | Create / delete instances, open per-instance settings |
-| **Mods** | Jars in the `mods` directory |
+| **Instances** | Multi MC folder switch; create / rename / favorite / hide / delete versions; open version setup |
+| **Mods** | Jars in `mods` (supports enable / disable toggle) |
 | **Resource packs** | Zips or extracted folders in `resourcepacks` |
 | **Shaders** | Zips or extracted folders in `shaderpacks` |
+| **Saves** | World save folders in `saves` |
 
-No extra index — drop files in manually and refresh. You can import files / folders, reveal in Explorer, and delete from the page.
+No extra index — drop files in manually and refresh. You can filter by name, import files / folders, reveal in Explorer, enable / disable mods, and delete entries from the page.
 
 ![Mods](docs/images/mods.png)
 
@@ -135,9 +152,11 @@ the latter needs no API key, the only practical way to use CurseForge from mainl
 
 ## 🖼️ Screenshots
 
-| Settings | Accounts |
+| Settings | Java & download sources |
 | :---: | :---: |
-| ![Settings](docs/images/settings.png) | ![Accounts](docs/images/accounts.png) |
+| ![Settings](docs/images/settings.png) | ![Java & download sources](docs/images/settings-sources.png) |
+
+![Accounts](docs/images/accounts.png)
 
 > The UI follows WinUI 3 conventions: `TitleBar` for the title bar, `NavigationView` for navigation,
 > all colors from `ThemeResource` (adapts to light / dark / high contrast), and `MicaBackdrop` for the window material.
@@ -157,7 +176,7 @@ the latter needs no API key, the only practical way to use CurseForge from mainl
 | Modpacks | Parse `.mrpack` / CurseForge manifests, create an isolated instance and download the pack |
 | Markdown | A minimal parser for detail pages (headings / bold / lists / links) |
 | Login | CmlLib.Core.Auth.Microsoft (OAuth device code + MSAL.NET) |
-| Tests | xUnit (`tests/Solar.Core.Tests`), 390 tests |
+| Tests | xUnit (`tests/Solar.Core.Tests`), 528 tests |
 
 ```
 src/
@@ -168,7 +187,7 @@ src/
     Models/              Mojang version JSON models, rules evaluation
     Minecraft/           Version manifest download and cache, version JSON parsing and inheritsFrom merging
     Versions/            Version model, repository, scanning and creation flow
-    Content/             Mods / resource packs / shaders in the shared MC folder
+    Content/             Mods / resource packs / shaders / saves in the version's game directory
     Mods/                Online content catalog (Modrinth / CurseForge), dependency resolution, file download and install
     Modpacks/            Modpack parsing (mrpack / CurseForge manifest) and full-pack install
     Loaders/             Fabric / Quilt / Forge / NeoForge installation
@@ -270,6 +289,15 @@ The client ID is not exposed as a setting and users never need to enter it.
 
 ## 🆕 Changelog
 
+### 0.2.3-beta
+
+- Redesigned Home page: top account capsule & quick switch, Hero focus card (icon, last played time, metadata badges, quick actions, searchable version switcher), Java/memory summary cards, and Recent & Favorites quick-switch grid
+- Multi MC folder management: add, switch, rename alias, open, and remove `.minecraft` directories under Manage → Instances
+- Per-version content management: added Saves under the Manage section bar, Mod enable/disable toggle (`.jar` / `.jar.disabled`), current-version quick-switch bar, and shared-directory warning
+- Version management & setup enhancements: favorite (pinned) and hidden versions, custom version icons, version ID rename, and PCL settings migration (`PCL\Setup.ini`)
+- Launch & UI polish: per-version and global extra JVM/game launch arguments, window resolution & fullscreen, game language (`options.txt`), and redesigned WinUI 3 Settings & Version Setup pages
+- Added self-contained single-file release packaging (`scripts/release.ps1 -SingleFile`)
+
 ### 0.1.1-beta
 
 - The launch button expands into a bottom progress card: staged steps, current file and overall progress, cancel and retry
@@ -350,8 +378,10 @@ Add `SOLAR_PROBE_VERBOSE=1` when debugging network issues to see why each source
 - [x] Mod loader installation (Fabric / Quilt / Forge / NeoForge)
 - [x] OptiFine / LiteLoader / Fabric API / OptiFabric add-ons
 - [x] Per-version isolation (version folder as game directory, optional copy of shared content)
-- [x] Mods / resource packs / shaders list, import, and delete under "Manage"
+- [x] Multi MC folder management, version favorites / hide, custom icons, and PCL settings migration
+- [x] Per-version content management (Instances / Mods / Resource packs / Shaders / Saves list, import, reveal, delete, and Mod enable/disable)
 - [x] Memory allocation: automatic from physical / available memory and mod count, or manual slider
+- [x] Launch options: per-version / global extra launch arguments, window resolution & fullscreen, custom title, and game language
 - [x] Game directory version scan and one-click import
 - [x] Pick a version on the Download page → install loader and add-ons in one go
 - [x] Online content data layer (Modrinth + CurseForge, cross-source dedup, dependency resolution, SHA1-verified install)
@@ -361,7 +391,7 @@ Add `SOLAR_PROBE_VERBOSE=1` when debugging network issues to see why each source
 - [x] Online modpack download and install (parse `.mrpack` / CurseForge manifest, create an isolated version folder, download all files and extract overrides)
 - [x] Download page version filters (release type + release year)
 - [x] After-launch window behavior (keep / minimize / close), Settings unsaved-changes prompt and reset
-- [ ] Installed content management and update checks (reverse-lookup by SHA1, enable/disable, update)
+- [ ] Installed content management and update checks (reverse-lookup by SHA1, update)
 - [ ] Launcher self-update (check GitHub Releases, download and apply)
 - [ ] Network diagnostics (download source speed test)
 - [ ] Export a version as a modpack
