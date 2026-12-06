@@ -26,11 +26,12 @@ public interface IUpdateService
 
 /// <summary>
 /// 应用内更新核心服务：检查 GitHub Releases、流式下载与 SHA-256 校验、
-/// 解压暂存并通过外部 PowerShell 更新脚本在退出后原地替换并重启为 <c>SolarLauncher.exe</c>。
+/// 解压暂存并通过外部 PowerShell 更新脚本在退出后原地替换并重启为
+/// <c>SolarLauncher_&lt;arch&gt;.exe</c>（便携目录版仍为 <c>SolarLauncher.exe</c>）。
 /// </summary>
 public sealed class UpdateService : IUpdateService
 {
-    private const string TargetExecutableName = "SolarLauncher.exe";
+    private const string DefaultExecutableName = "SolarLauncher.exe";
     private static readonly UTF8Encoding Utf8WithBom = new(encoderShouldEmitUTF8Identifier: true);
 
     private readonly GitHubReleaseClient _releaseClient;
@@ -194,6 +195,7 @@ public sealed class UpdateService : IUpdateService
             Runtime.ProcessPath,
             Runtime.ProcessId,
             Runtime.DistributionKind,
+            Runtime.ArchitectureRid,
             downloadedFilePath);
 
         // Windows PowerShell 5.1 需要 UTF-8 BOM 才能正确读取含中文的路径
@@ -221,8 +223,32 @@ public sealed class UpdateService : IUpdateService
             update.Version);
     }
 
+    internal static string GetTargetExecutableName(AppDistributionKind kind, string architectureRid)
+    {
+        if (kind == AppDistributionKind.PortableDirectory)
+        {
+            return DefaultExecutableName;
+        }
+
+        var arch = string.IsNullOrWhiteSpace(architectureRid)
+            ? "x64"
+            : architectureRid.Trim().ToLowerInvariant();
+        if (arch.StartsWith("win-", StringComparison.Ordinal))
+        {
+            arch = arch["win-".Length..];
+        }
+
+        if (string.IsNullOrWhiteSpace(arch))
+        {
+            arch = "x64";
+        }
+
+        return $"SolarLauncher_{arch}.exe";
+    }
+
     internal string PrepareStagingDirectory(UpdateInfo update, string downloadedFilePath)
     {
+        var targetExeName = GetTargetExecutableName(Runtime.DistributionKind, Runtime.ArchitectureRid);
         var stagingDir = Path.Combine(_paths.Updates, $"staging-{update.Version}");
         if (Directory.Exists(stagingDir))
         {
@@ -235,8 +261,8 @@ public sealed class UpdateService : IUpdateService
         {
             ExtractZipSafely(downloadedFilePath, stagingDir);
 
-            // 若是单文件压缩包且内部 exe 仍带版本号，统一归一化为 SolarLauncher.exe
-            var expectedExe = Path.Combine(stagingDir, TargetExecutableName);
+            // 若是单文件压缩包且内部 exe 仍带版本号，统一归一化为 SolarLauncher_<arch>.exe
+            var expectedExe = Path.Combine(stagingDir, targetExeName);
             if (!File.Exists(expectedExe) && Runtime.DistributionKind == AppDistributionKind.SingleFile)
             {
                 var topLevelExes = Directory.GetFiles(stagingDir, "*.exe", SearchOption.TopDirectoryOnly);
@@ -249,17 +275,17 @@ public sealed class UpdateService : IUpdateService
         else if (downloadedFilePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
             // Release 资产名带版本号（如 SolarLauncher-0.3.0-win-x64-singlefile.exe），
-            // 暂存时直接规范化为 SolarLauncher.exe，替换后无需再改名。
-            File.Copy(downloadedFilePath, Path.Combine(stagingDir, TargetExecutableName), overwrite: true);
+            // 暂存时直接规范化为 SolarLauncher_<arch>.exe，替换后无需再改名。
+            File.Copy(downloadedFilePath, Path.Combine(stagingDir, targetExeName), overwrite: true);
         }
         else
         {
             throw new NotSupportedException($"不支持的更新包格式: {Path.GetExtension(downloadedFilePath)}");
         }
 
-        if (!File.Exists(Path.Combine(stagingDir, TargetExecutableName)))
+        if (!File.Exists(Path.Combine(stagingDir, targetExeName)))
         {
-            throw new InvalidDataException($"更新包中缺少 {TargetExecutableName}。");
+            throw new InvalidDataException($"更新包中缺少 {targetExeName}。");
         }
 
         return stagingDir;
@@ -271,8 +297,10 @@ public sealed class UpdateService : IUpdateService
         string currentProcessPath,
         int processId,
         AppDistributionKind kind,
+        string architectureRid,
         string downloadedFilePath)
     {
+        var targetExeName = GetTargetExecutableName(kind, architectureRid);
         var sb = new StringBuilder();
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
         sb.AppendLine($"$targetPid = {processId}");
@@ -280,7 +308,7 @@ public sealed class UpdateService : IUpdateService
         sb.AppendLine($"$installDir = '{EscapePsSingleQuoted(installDir)}'");
         sb.AppendLine($"$currentExe = '{EscapePsSingleQuoted(currentProcessPath)}'");
         sb.AppendLine($"$downloadedFile = '{EscapePsSingleQuoted(downloadedFilePath)}'");
-        sb.AppendLine($"$targetExe = Join-Path $installDir '{TargetExecutableName}'");
+        sb.AppendLine($"$targetExe = Join-Path $installDir '{EscapePsSingleQuoted(targetExeName)}'");
         sb.AppendLine();
         sb.AppendLine("for ($i = 0; $i -lt 60; $i++) {");
         sb.AppendLine("    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }");
@@ -304,8 +332,8 @@ public sealed class UpdateService : IUpdateService
 
         if (kind == AppDistributionKind.SingleFile)
         {
-            sb.AppendLine("$stagedExe = Join-Path $stagingDir 'SolarLauncher.exe'");
-            sb.AppendLine("$backupExe = Join-Path $installDir 'SolarLauncher.exe.bak'");
+            sb.AppendLine($"$stagedExe = Join-Path $stagingDir '{EscapePsSingleQuoted(targetExeName)}'");
+            sb.AppendLine($"$backupExe = Join-Path $installDir '{EscapePsSingleQuoted(targetExeName)}.bak'");
             sb.AppendLine("$hadBackup = $false");
             sb.AppendLine("if (Test-Path -LiteralPath $targetExe) {");
             sb.AppendLine("    Copy-WithRetry $targetExe $backupExe");
