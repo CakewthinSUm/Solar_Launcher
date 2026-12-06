@@ -184,8 +184,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         base.OnPropertyChanged(e);
 
-        if (e.PropertyName is not nameof(HasUnsavedChanges)
-            and not nameof(IsBusy)
+        if (e.PropertyName == nameof(HasUnsavedChanges))
+        {
+            SaveCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        if (e.PropertyName is not nameof(IsBusy)
             and not nameof(DetectedJava)
             and not nameof(SystemMemoryText)
             and not nameof(AutoMemoryPreview)
@@ -194,6 +199,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             and not nameof(StatusMessage))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(HasUnsavedChanges)));
+            SaveCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -274,6 +280,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         CurseForgeApiKey = s.CurseForgeApiKey ?? "";
         AutoCheckUpdates = s.AutoCheckUpdates;
         UpdateChannelIndex = (int)s.UpdateChannel;
+        OnPropertyChanged(nameof(HasUnsavedChanges));
     }
 
     /// <summary>
@@ -481,7 +488,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [RelayCommand]
     private Task OpenUpdateDialogAsync() => Updates.ShowUpdateDialogAndInstallAsync();
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(HasUnsavedChanges))]
     private async Task SaveAsync()
     {
         if (!await TrySaveAsync())
@@ -490,7 +497,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
 
         StatusMessage = "设置已保存";
-        await _dialogs.ShowMessageAsync("已保存", "设置已保存。");
     }
 
     /// <summary>离开页面时询问是否保存未提交的修改。</summary>
@@ -499,7 +505,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     /// <summary>
     /// 校验并写入设置。失败时已经提示过用户，返回 false。
-    /// 与 <see cref="SaveAsync"/> 分开，是因为离开页面时的保存不该再弹一次「已保存」。
+    /// 与 <see cref="SaveAsync"/> 分开，供离开页面确认等场景直接复用。
     /// </summary>
     public async Task<bool> TrySaveAsync()
     {
