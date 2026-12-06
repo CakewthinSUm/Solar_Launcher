@@ -9,17 +9,50 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace Solar.App.ViewModels;
 
+/// <summary>账户页列表项。</summary>
+public sealed partial class AccountListItem : ObservableObject
+{
+    public AccountListItem(GameAccount account, bool isActive, string? avatarPath)
+    {
+        Account = account;
+        _isActive = isActive;
+        _avatarPath = avatarPath;
+    }
+
+    public GameAccount Account { get; }
+
+    public string Id => Account.Id;
+
+    public string Username => Account.Username;
+
+    public string Uuid => Account.Uuid;
+
+    [ObservableProperty]
+    private bool _isActive;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAvatar))]
+    private string? _avatarPath;
+
+    public bool HasAvatar => !string.IsNullOrEmpty(AvatarPath);
+}
+
 public sealed partial class AccountsViewModel : ViewModelBase
 {
     private readonly IAccountStore _store;
     private readonly IMicrosoftAuthService _authService;
+    private readonly IAvatarCacheService _avatars;
     private readonly IDialogService _dialogs;
     private readonly ILogger<AccountsViewModel> _logger;
 
     private CancellationTokenSource? _loginCts;
 
     [ObservableProperty]
-    private GameAccount? _selectedAccount;
+    private AccountListItem? _selectedAccount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveAccountAvatar))]
+    private string? _activeAccountAvatarPath;
 
     [ObservableProperty]
     private bool _isSigningIn;
@@ -38,18 +71,24 @@ public sealed partial class AccountsViewModel : ViewModelBase
     public AccountsViewModel(
         IAccountStore store,
         IMicrosoftAuthService authService,
+        IAvatarCacheService avatars,
         IDialogService dialogs,
         ILogger<AccountsViewModel> logger)
     {
         _store = store;
         _authService = authService;
+        _avatars = avatars;
         _dialogs = dialogs;
         _logger = logger;
     }
 
-    public ObservableCollection<GameAccount> Accounts { get; } = new();
+    public ObservableCollection<AccountListItem> Accounts { get; } = new();
 
     public bool HasDeviceCode => !string.IsNullOrWhiteSpace(DeviceCode);
+
+    public bool HasActiveAccountAvatar => !string.IsNullOrEmpty(ActiveAccountAvatarPath);
+
+    public bool HasActiveAccount => Accounts.Any(a => a.Id == _store.ActiveAccountId);
 
     public string ActiveAccountSummary
     {
@@ -76,15 +115,26 @@ public sealed partial class AccountsViewModel : ViewModelBase
 
             var accounts = await _store.GetAllAsync();
             Accounts.Clear();
+            var items = new List<AccountListItem>(accounts.Count);
             foreach (var account in accounts)
             {
-                Accounts.Add(account);
+                var cached = _avatars.TryGetCachedPath(account.Id);
+                var item = new AccountListItem(account, account.Id == _store.ActiveAccountId, cached);
+                Accounts.Add(item);
+                items.Add(item);
             }
 
-            SelectedAccount = Accounts.FirstOrDefault(a => a.Id == _store.ActiveAccountId)
-                              ?? Accounts.FirstOrDefault();
+            var active = Accounts.FirstOrDefault(a => a.Id == _store.ActiveAccountId);
+            SelectedAccount = active ?? Accounts.FirstOrDefault();
+            ActiveAccountAvatarPath = active?.AvatarPath;
 
             OnPropertyChanged(nameof(ActiveAccountSummary));
+            OnPropertyChanged(nameof(HasActiveAccount));
+
+            if (items.Count > 0)
+            {
+                _ = LoadAccountAvatarsAsync(items);
+            }
         }
         catch (Exception ex)
         {
@@ -236,8 +286,33 @@ public sealed partial class AccountsViewModel : ViewModelBase
         }
     }
 
+    private async Task LoadAccountAvatarsAsync(IReadOnlyList<AccountListItem> items)
+    {
+        try
+        {
+            foreach (var item in items)
+            {
+                var path = await _avatars.GetAvatarPathAsync(item.Id);
+                if (string.IsNullOrEmpty(path))
+                {
+                    continue;
+                }
+
+                item.AvatarPath = path;
+                if (item.Id == _store.ActiveAccountId)
+                {
+                    ActiveAccountAvatarPath = path;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "后台加载账户头像失败");
+        }
+    }
+
     [RelayCommand]
-    private async Task SetActiveAsync(GameAccount? account)
+    private async Task SetActiveAsync(AccountListItem? account)
     {
         if (account is null)
         {
@@ -247,7 +322,14 @@ public sealed partial class AccountsViewModel : ViewModelBase
         try
         {
             await _store.SetActiveAsync(account.Id);
+            foreach (var item in Accounts)
+            {
+                item.IsActive = item.Id == account.Id;
+            }
+
+            ActiveAccountAvatarPath = account.AvatarPath ?? _avatars.TryGetCachedPath(account.Id);
             OnPropertyChanged(nameof(ActiveAccountSummary));
+            OnPropertyChanged(nameof(HasActiveAccount));
             StatusMessage = $"已切换到 {account.Username}";
         }
         catch (Exception ex)
@@ -258,7 +340,7 @@ public sealed partial class AccountsViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private async Task RemoveAsync(GameAccount? account)
+    private async Task RemoveAsync(AccountListItem? account)
     {
         if (account is null)
         {
