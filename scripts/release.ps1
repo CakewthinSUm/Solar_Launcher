@@ -31,6 +31,8 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 $publishVersion = if ($Version -match '^\d+(\.\d+){1,3}(-[0-9A-Za-z.-]+)?$') { $Version } else { "0.0.0-$Version" }
 $assemblyVersion = if ($Version -match '^(\d+\.\d+\.\d+)') { "$($Matches[1]).0" } else { "0.0.0.0" }
 
+$generatedArtifacts = [System.Collections.Generic.List[string]]::new()
+
 foreach ($rid in $Runtime) {
     if ($SingleFile) {
         $assetName = "SolarLauncher-$Version-$rid-singlefile"
@@ -71,6 +73,7 @@ foreach ($rid in $Runtime) {
         if (-not (Test-Path $exe)) { throw "单文件 exe 未生成: $exe" }
         $final = Join-Path $outRoot "$assetName.exe"
         Copy-Item $exe $final -Force
+        $generatedArtifacts.Add($final)
         $sizeMb = [math]::Round((Get-Item $final).Length / 1MB, 1)
         Write-Host "    $final ($sizeMb MB)"
         continue
@@ -108,9 +111,21 @@ foreach ($rid in $Runtime) {
         if (Test-Path $zip) { Remove-Item $zip -Force }
         Write-Host "==> 打包 $zip"
         Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
+        $generatedArtifacts.Add($zip)
         $sizeMb = [math]::Round((Get-Item $zip).Length / 1MB, 1)
         Write-Host "    $zip ($sizeMb MB)"
     }
+}
+
+if ($generatedArtifacts.Count -gt 0) {
+    $sumsPath = Join-Path $outRoot "SHA256SUMS.txt"
+    $lines = foreach ($artifact in $generatedArtifacts) {
+        $hash = (Get-FileHash -Path $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+        $name = [System.IO.Path]::GetFileName($artifact)
+        "$hash  $name"
+    }
+    [System.IO.File]::WriteAllLines($sumsPath, $lines, [System.Text.UTF8Encoding]::new($false))
+    Write-Host "==> 校验清单 $sumsPath"
 }
 
 Write-Host "完成。"

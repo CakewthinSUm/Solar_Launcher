@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -56,6 +57,7 @@ public sealed partial class MainWindow : Window
     private bool _askingToSaveSettings;
 
     private readonly TaskbarProgressService _taskbarProgress = App.GetService<TaskbarProgressService>();
+    private readonly AppUpdateCoordinator _updateCoordinator = App.GetService<AppUpdateCoordinator>();
 
     public MainWindow()
     {
@@ -72,11 +74,44 @@ public sealed partial class MainWindow : Window
         // 把窗口句柄交给任务栏进度服务，之后下载进度就能画在任务栏图标上
         _taskbarProgress.Attach(WinRT.Interop.WindowNative.GetWindowHandle(this));
 
+        _updateCoordinator.PropertyChanged += UpdateCoordinator_PropertyChanged;
+        Closed += (_, _) => _updateCoordinator.PropertyChanged -= UpdateCoordinator_PropertyChanged;
+        SyncUpdateInfoBar();
+
         // 还没进过下载页时，点父项默认落在 Minecraft 分区
         _lastDownloadItem = MinecraftNavItem;
 
         // 首页与导航项同一次导航，避免启动时出现两次页面切换动画
         NavigateTo(typeof(HomePage), null);
+    }
+
+    private void UpdateCoordinator_PropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUpdateInfoBar();
+
+    private void SyncUpdateInfoBar()
+    {
+        UpdateInfoBar.IsOpen = _updateCoordinator.ShowBanner;
+        UpdateInfoBar.Title = _updateCoordinator.BannerTitle;
+        UpdateInfoBar.Message = _updateCoordinator.BannerMessage;
+        UpdateInfoBar.IsClosable = !_updateCoordinator.IsDownloading;
+
+        UpdateDownloadProgressBar.Visibility = _updateCoordinator.IsDownloading
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        UpdateDownloadProgressBar.Value = _updateCoordinator.DownloadProgress;
+        UpdateActionButton.Content = _updateCoordinator.IsDownloading ? "取消下载" : "查看更新";
+    }
+
+    private void UpdateInfoBar_CloseButtonClick(InfoBar sender, object args) => _updateCoordinator.DismissBanner();
+
+    private void UpdateActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateCoordinator.IsDownloading)
+        {
+            _updateCoordinator.CancelDownload();
+            return;
+        }
+
+        _ = _updateCoordinator.ShowUpdateDialogAndInstallAsync();
     }
 
     /// <summary>

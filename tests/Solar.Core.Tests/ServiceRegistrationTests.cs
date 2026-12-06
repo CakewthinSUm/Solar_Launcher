@@ -5,6 +5,7 @@ using Solar.Core.Java;
 using Solar.Core.Launch;
 using Solar.Core.Modpacks;
 using Solar.Core.Paths;
+using Solar.Core.Updates;
 using Solar.Core.Versions;
 using Xunit;
 
@@ -37,6 +38,7 @@ public sealed class ServiceRegistrationTests : IDisposable
         Assert.NotNull(provider.GetRequiredService<IGameLaunchService>());
         Assert.NotNull(provider.GetRequiredService<IModpackService>());
         Assert.NotNull(provider.GetRequiredService<IJavaDetector>());
+        Assert.NotNull(provider.GetRequiredService<IUpdateService>());
     }
 
     public void Dispose()

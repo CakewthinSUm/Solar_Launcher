@@ -7,6 +7,7 @@ using Solar.Core.Memory;
 using Solar.Core.Mods;
 using Solar.Core.Paths;
 using Solar.Core.Settings;
+using Solar.Core.Updates;
 
 namespace Solar.App.ViewModels;
 
@@ -94,6 +95,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private string _curseForgeApiKey = "";
 
+    [ObservableProperty]
+    private bool _autoCheckUpdates;
+
+    /// <summary>0 = 自动跟随，1 = 仅正式版，2 = 包含预发布版。</summary>
+    [ObservableProperty]
+    private int _updateChannelIndex;
+
     public SettingsViewModel(
         ISettingsService settings,
         IMinecraftFolderService folders,
@@ -102,6 +110,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         IDialogService dialogs,
         AppPaths paths,
         ModCache modCache,
+        AppUpdateCoordinator updates,
         ILogger<SettingsViewModel> logger)
     {
         _settings = settings;
@@ -111,11 +120,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _dialogs = dialogs;
         _paths = paths;
         _modCache = modCache;
+        Updates = updates;
         _logger = logger;
 
         LoadFromSettings();
         RefreshMemoryInfo();
     }
+
+    public AppUpdateCoordinator Updates { get; }
 
     public string DataRoot => _paths.Root;
 
@@ -208,7 +220,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
                    || (AfterLaunchAction)Math.Clamp(AfterLaunchActionIndex, 0, 2) != saved.AfterLaunchAction
                    || (ModSourcePreference)Math.Clamp(ModSourcePreferenceIndex, 0, 2) != saved.ModSourcePreference
                    || NullIfBlank(ModMirrorUrl) != saved.ModMirrorUrl
-                   || NullIfBlank(CurseForgeApiKey) != saved.CurseForgeApiKey;
+                   || NullIfBlank(CurseForgeApiKey) != saved.CurseForgeApiKey
+                   || AutoCheckUpdates != saved.AutoCheckUpdates
+                   || (UpdateChannel)Math.Clamp(UpdateChannelIndex, 0, 2) != saved.UpdateChannel;
         }
     }
 
@@ -258,6 +272,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         ModSourcePreferenceIndex = (int)s.ModSourcePreference;
         ModMirrorUrl = s.ModMirrorUrl ?? "";
         CurseForgeApiKey = s.CurseForgeApiKey ?? "";
+        AutoCheckUpdates = s.AutoCheckUpdates;
+        UpdateChannelIndex = (int)s.UpdateChannel;
     }
 
     /// <summary>
@@ -459,6 +475,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private void ResetToDefaults() => LoadFromSettings(new LauncherSettings());
 
     [RelayCommand]
+    private Task CheckForUpdatesAsync() =>
+        Updates.CheckManuallyAsync((UpdateChannel)Math.Clamp(UpdateChannelIndex, 0, 2));
+
+    [RelayCommand]
+    private Task OpenUpdateDialogAsync() => Updates.ShowUpdateDialogAndInstallAsync();
+
+    [RelayCommand]
     private async Task SaveAsync()
     {
         if (!await TrySaveAsync())
@@ -503,7 +526,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.AfterLaunchAction,
             s.ModSourcePreference,
             s.ModMirrorUrl,
-            s.CurseForgeApiKey);
+            s.CurseForgeApiKey,
+            s.AutoCheckUpdates,
+            s.UpdateChannel);
 
         s.MemoryAllocationMode = IsManualMemory ? MemoryAllocationMode.Manual : MemoryAllocationMode.Automatic;
         s.MaxMemoryMb = MemoryAllocator.Clamp(MaxMemoryMb);
@@ -526,6 +551,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         s.ModSourcePreference = (ModSourcePreference)Math.Clamp(ModSourcePreferenceIndex, 0, 2);
         s.ModMirrorUrl = NullIfBlank(ModMirrorUrl);
         s.CurseForgeApiKey = NullIfBlank(CurseForgeApiKey);
+        s.AutoCheckUpdates = AutoCheckUpdates;
+        s.UpdateChannel = (UpdateChannel)Math.Clamp(UpdateChannelIndex, 0, 2);
 
         try
         {
@@ -561,6 +588,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.ModSourcePreference = previous.ModSourcePreference;
             s.ModMirrorUrl = previous.ModMirrorUrl;
             s.CurseForgeApiKey = previous.CurseForgeApiKey;
+            s.AutoCheckUpdates = previous.AutoCheckUpdates;
+            s.UpdateChannel = previous.UpdateChannel;
 
             _logger.LogError(ex, "保存设置失败");
             await _dialogs.ShowMessageAsync("保存失败", ex.Message);

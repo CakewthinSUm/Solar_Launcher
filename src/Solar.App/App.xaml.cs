@@ -68,6 +68,7 @@ public partial class App : Application
         services.AddSingleton<INavigationService, NavigationService>();
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<TaskbarProgressService>();
+        services.AddSingleton<AppUpdateCoordinator>();
 
         services.AddTransient<HomeViewModel>();
         services.AddTransient<VersionsViewModel>();
@@ -118,6 +119,9 @@ public partial class App : Application
 
         _window = new MainWindow();
         _window.Activate();
+
+        // 后台静默检查更新，不阻塞首屏渲染
+        _ = Services.GetRequiredService<AppUpdateCoordinator>().CheckOnStartupAsync();
     }
 
     /// <summary>主窗口引用，供对话框等需要 XamlRoot 的地方使用。</summary>

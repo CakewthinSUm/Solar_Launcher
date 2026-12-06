@@ -109,7 +109,41 @@
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 
-            <Frame x:Name="ContentFrame" Navigated="ContentFrame_Navigated" />
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <InfoBar
+                    x:Name="UpdateInfoBar"
+                    Grid.Row="0"
+                    Margin="24,12,24,0"
+                    CloseButtonClick="UpdateInfoBar_CloseButtonClick"
+                    IsClosable="True"
+                    IsOpen="False"
+                    Severity="Informational">
+                    <InfoBar.Content>
+                        <ProgressBar
+                            x:Name="UpdateDownloadProgressBar"
+                            Margin="0,4,0,8"
+                            Maximum="100"
+                            Visibility="Collapsed" />
+                    </InfoBar.Content>
+                    <InfoBar.ActionButton>
+                        <Button
+                            x:Name="UpdateActionButton"
+                            Click="UpdateActionButton_Click"
+                            Content="查看更新"
+                            Style="{StaticResource AccentButtonStyle}" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+
+                <Frame
+                    x:Name="ContentFrame"
+                    Grid.Row="1"
+                    Navigated="ContentFrame_Navigated" />
+            </Grid>
         </NavigationView>
     </Grid>
 </Window>
