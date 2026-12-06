@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Solar.Core.Json;
@@ -18,6 +19,11 @@ public sealed class ModCache(AppPaths paths, ILogger<ModCache> logger)
     private static readonly TimeSpan ProjectLifetime = TimeSpan.FromHours(24);
     private static readonly TimeSpan VersionsLifetime = TimeSpan.FromHours(1);
     private static readonly TimeSpan CategoriesLifetime = TimeSpan.FromDays(7);
+    private static readonly TimeSpan SearchLifetime = TimeSpan.FromMinutes(3);
+    private const int MaxSearchEntries = 64;
+
+    private readonly ConcurrentDictionary<string, (ModSearchPage Page, DateTimeOffset CachedAt)> _searchCache =
+        new(StringComparer.Ordinal);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -67,6 +73,8 @@ public sealed class ModCache(AppPaths paths, ILogger<ModCache> logger)
     /// <summary>清空缓存。设置页换镜像后调一次，避免拿到旧源的内容。</summary>
     public void Clear()
     {
+        _searchCache.Clear();
+
         try
         {
             if (Directory.Exists(Root))
@@ -78,6 +86,50 @@ public sealed class ModCache(AppPaths paths, ILogger<ModCache> logger)
         {
             logger.LogWarning(ex, "清空 Mod 缓存失败");
         }
+    }
+
+    public ModSearchPage? ReadSearch(string key)
+    {
+        if (_searchCache.TryGetValue(key, out var entry))
+        {
+            if (DateTimeOffset.UtcNow - entry.CachedAt <= SearchLifetime)
+            {
+                return entry.Page;
+            }
+
+            _searchCache.TryRemove(key, out _);
+        }
+
+        return null;
+    }
+
+    public void WriteSearch(string key, ModSearchPage page)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (_searchCache.Count >= MaxSearchEntries && !_searchCache.ContainsKey(key))
+        {
+            foreach (var item in _searchCache)
+            {
+                if (now - item.Value.CachedAt > SearchLifetime)
+                {
+                    _searchCache.TryRemove(item.Key, out _);
+                }
+            }
+
+            while (_searchCache.Count >= MaxSearchEntries)
+            {
+                var oldestKey = _searchCache
+                    .OrderBy(kv => kv.Value.CachedAt)
+                    .Select(kv => kv.Key)
+                    .FirstOrDefault();
+                if (oldestKey is null || !_searchCache.TryRemove(oldestKey, out _))
+                {
+                    break;
+                }
+            }
+        }
+
+        _searchCache[key] = (page, now);
     }
 
     private async Task<T?> ReadAsync<T>(string path, TimeSpan lifetime, CancellationToken ct) where T : class

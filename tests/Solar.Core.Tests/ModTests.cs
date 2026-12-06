@@ -1,3 +1,7 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using Solar.Core.Versions;
 using Solar.Core.Mods;
 using Solar.Core.Paths;
@@ -916,5 +920,360 @@ public class MarkdownLiteTests
     {
         Assert.Empty(Solar.Core.Text.MarkdownLite.Parse(null));
         Assert.Empty(Solar.Core.Text.MarkdownLite.Parse("   \n\n "));
+    }
+}
+
+/// <summary>ModHttp 的阶梯对冲与主机健康降级。</summary>
+public class ModHttpHedgingTests
+{
+    private static readonly Uri OfficialSearch = new("https://api.modrinth.com/v2/search?query=sodium");
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private sealed record Payload(string Source);
+
+    private static ModEndpoints CreateEndpoints() =>
+        new(new TestSettings(ModSourcePreference.Auto, "https://mod.mcimirror.top"));
+
+    [Fact]
+    public async Task FastPrimaryDoesNotTriggerSecondary()
+    {
+        var requestedHosts = new List<string>();
+        var handler = new RoutingHandler(async (req, _) =>
+        {
+            requestedHosts.Add(req.RequestUri!.Host);
+            await Task.Yield();
+            return JsonOk("""{"source":"official"}""");
+        });
+
+        var http = new ModHttp(
+            new HttpClient(handler),
+            CreateEndpoints(),
+            NullLogger<ModHttp>.Instance,
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(250),
+            TimeSpan.FromMinutes(5));
+
+        var result = await http.GetJsonAsync<Payload>(OfficialSearch, Json, CancellationToken.None);
+
+        Assert.Equal("official", result.Source);
+        Assert.Equal(["api.modrinth.com"], requestedHosts);
+    }
+
+    [Fact]
+    public async Task SlowPrimaryHedgesToSecondaryAndDemotesPrimary()
+    {
+        var requestedHosts = new List<string>();
+        var primaryCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var handler = new RoutingHandler(async (req, ct) =>
+        {
+            lock (requestedHosts)
+            {
+                requestedHosts.Add(req.RequestUri!.Host);
+            }
+
+            if (req.RequestUri.Host == "api.modrinth.com")
+            {
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    primaryCancelled.TrySetResult();
+                    throw;
+                }
+            }
+
+            return JsonOk("""{"source":"mirror"}""");
+        });
+
+        var http = new ModHttp(
+            new HttpClient(handler),
+            CreateEndpoints(),
+            NullLogger<ModHttp>.Instance,
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(30),
+            TimeSpan.FromMinutes(5));
+
+        var first = await http.GetJsonAsync<Payload>(OfficialSearch, Json, CancellationToken.None);
+        Assert.Equal("mirror", first.Source);
+        await primaryCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        requestedHosts.Clear();
+        var second = await http.GetJsonAsync<Payload>(OfficialSearch, Json, CancellationToken.None);
+        Assert.Equal("mirror", second.Source);
+        Assert.Equal(["mod.mcimirror.top"], requestedHosts);
+    }
+
+    [Fact]
+    public async Task FailingPrimaryImmediatelyFallsBackToSecondary()
+    {
+        var requestedHosts = new List<string>();
+        var handler = new RoutingHandler((req, _) =>
+        {
+            requestedHosts.Add(req.RequestUri!.Host);
+            if (req.RequestUri.Host == "api.modrinth.com")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            }
+
+            return Task.FromResult(JsonOk("""{"source":"mirror"}"""));
+        });
+
+        // 故意设很大的对冲延迟，验证主源失败时会立即切到备源而不会傻等
+        var http = new ModHttp(
+            new HttpClient(handler),
+            CreateEndpoints(),
+            NullLogger<ModHttp>.Instance,
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(10),
+            TimeSpan.FromMinutes(5));
+
+        var result = await http.GetJsonAsync<Payload>(OfficialSearch, Json, CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal("mirror", result.Source);
+        Assert.Equal(["api.modrinth.com", "mod.mcimirror.top"], requestedHosts);
+    }
+
+    [Fact]
+    public async Task ResetHostHealthRestoresPrimaryOrder()
+    {
+        var failPrimary = true;
+        var requestedHosts = new List<string>();
+        var handler = new RoutingHandler((req, _) =>
+        {
+            requestedHosts.Add(req.RequestUri!.Host);
+            if (req.RequestUri.Host == "api.modrinth.com" && failPrimary)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway));
+            }
+
+            return Task.FromResult(JsonOk(req.RequestUri.Host == "api.modrinth.com"
+                ? """{"source":"official"}"""
+                : """{"source":"mirror"}"""));
+        });
+
+        var http = new ModHttp(
+            new HttpClient(handler),
+            CreateEndpoints(),
+            NullLogger<ModHttp>.Instance,
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(30),
+            TimeSpan.FromMinutes(5));
+
+        // 第一次主源失败，降级并命中镜像
+        await http.GetJsonAsync<Payload>(OfficialSearch, Json, CancellationToken.None);
+
+        failPrimary = false;
+        requestedHosts.Clear();
+        var demoted = await http.GetJsonAsync<Payload>(OfficialSearch, Json, CancellationToken.None);
+        Assert.Equal("mirror", demoted.Source);
+        Assert.Equal(["mod.mcimirror.top"], requestedHosts);
+
+        // 重置健康状态后，再次优先尝试官方源
+        http.ResetHostHealth();
+        requestedHosts.Clear();
+        var restored = await http.GetJsonAsync<Payload>(OfficialSearch, Json, CancellationToken.None);
+        Assert.Equal("official", restored.Source);
+        Assert.Equal(["api.modrinth.com"], requestedHosts);
+    }
+
+    [Fact]
+    public async Task AllCandidatesFailingThrowsModSourceException()
+    {
+        var handler = new RoutingHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+
+        var http = new ModHttp(
+            new HttpClient(handler),
+            CreateEndpoints(),
+            NullLogger<ModHttp>.Instance,
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(20),
+            TimeSpan.FromMinutes(5));
+
+        var ex = await Assert.ThrowsAsync<ModSourceException>(() =>
+            http.GetJsonAsync<Payload>(OfficialSearch, Json, CancellationToken.None));
+
+        Assert.Equal(2, ex.Errors.Count);
+    }
+
+    private static HttpResponseMessage JsonOk(string json) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(json, Encoding.UTF8, "application/json"),
+    };
+
+    private sealed class RoutingHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            respond(request, ct);
+    }
+
+    private sealed class TestSettings(ModSourcePreference preference, string? mirror) : ISettingsService
+    {
+        public LauncherSettings Current { get; } = new()
+        {
+            ModSourcePreference = preference,
+            ModMirrorUrl = mirror,
+        };
+
+        public Task LoadAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task SaveAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+}
+
+/// <summary>聚合层搜索结果内存缓存。</summary>
+public class ModCatalogSearchCacheTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "solar-searchcache-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly ModCache _cache;
+
+    public ModCatalogSearchCacheTests()
+    {
+        var paths = new AppPaths(_root);
+        paths.EnsureCreated();
+        _cache = new ModCache(paths, NullLogger<ModCache>.Instance);
+    }
+
+    [Fact]
+    public async Task RepeatedSearchHitsCache()
+    {
+        var mr = new FakeCatalog(ModSource.Modrinth);
+        var cf = new FakeCatalog(ModSource.CurseForge);
+        var service = new ModCatalogService([mr, cf], NullLogger<ModCatalogService>.Instance, _cache);
+        var query = new ModSearchQuery { Text = "sodium", Type = ModProjectType.Mod };
+
+        var first = await service.SearchAsync(query);
+        var second = await service.SearchAsync(query);
+
+        Assert.Equal(first.Items.Count, second.Items.Count);
+        Assert.Equal(1, mr.SearchCalls);
+        Assert.Equal(1, cf.SearchCalls);
+    }
+
+    [Fact]
+    public async Task DegradedSearchResultIsNotCached()
+    {
+        var mr = new FakeCatalog(ModSource.Modrinth);
+        var cf = new FakeCatalog(ModSource.CurseForge) { ShouldFail = true };
+        var service = new ModCatalogService([mr, cf], NullLogger<ModCatalogService>.Instance, _cache);
+        var query = new ModSearchQuery { Text = "iris", Type = ModProjectType.Shader };
+
+        var first = await service.SearchAsync(query);
+        Assert.Single(first.FailedSources);
+
+        cf.ShouldFail = false;
+        var second = await service.SearchAsync(query);
+
+        Assert.Empty(second.FailedSources);
+        Assert.Equal(2, mr.SearchCalls);
+        Assert.Equal(2, cf.SearchCalls);
+    }
+
+    [Fact]
+    public async Task ClearInvalidatesSearchCache()
+    {
+        var mr = new FakeCatalog(ModSource.Modrinth);
+        var service = new ModCatalogService([mr], NullLogger<ModCatalogService>.Instance, _cache);
+        var query = new ModSearchQuery { Text = "optifine", Source = ModSource.Modrinth };
+
+        await service.SearchAsync(query);
+        _cache.Clear();
+        await service.SearchAsync(query);
+
+        Assert.Equal(2, mr.SearchCalls);
+    }
+
+    [Fact]
+    public async Task ProgressiveSearchReportsFastSourceBeforeSlowSourceCompletes()
+    {
+        var mr = new FakeCatalog(ModSource.Modrinth);
+        var slowGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cf = new FakeCatalog(ModSource.CurseForge) { Gate = slowGate.Task };
+        var service = new ModCatalogService([mr, cf], NullLogger<ModCatalogService>.Instance, _cache);
+        var query = new ModSearchQuery { Text = "sodium", Type = ModProjectType.Mod, Limit = 20 };
+
+        var partialSeen = new TaskCompletionSource<ModSearchPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var progress = new SyncProgress<ModSearchPage>(page => partialSeen.TrySetResult(page));
+
+        var searchTask = service.SearchAsync(query, progress);
+
+        var partial = await partialSeen.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Single(partial.Items);
+        Assert.Equal(ModSource.Modrinth, partial.Items[0].Source);
+        Assert.Empty(partial.FailedSources);
+        Assert.False(searchTask.IsCompleted);
+
+        slowGate.SetResult();
+        var final = await searchTask.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(2, final.Items.Count);
+        Assert.Contains(final.Items, p => p.Source == ModSource.Modrinth);
+        Assert.Contains(final.Items, p => p.Source == ModSource.CurseForge);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    private sealed class SyncProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
+    }
+
+    private sealed class FakeCatalog(ModSource source) : IModCatalog
+    {
+        public ModSource Source => source;
+        public int SearchCalls { get; private set; }
+        public bool ShouldFail { get; set; }
+        public Task? Gate { get; set; }
+
+        public async Task<ModSearchPage> SearchAsync(ModSearchQuery query, CancellationToken ct = default)
+        {
+            SearchCalls++;
+            if (Gate is { } gate)
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+            }
+
+            if (ShouldFail)
+            {
+                throw new HttpRequestException("simulated failure");
+            }
+
+            return new ModSearchPage
+            {
+                Items =
+                [
+                    new ModProject
+                    {
+                        Source = source,
+                        ProjectType = query.Type,
+                        Id = $"{source}-1",
+                        Title = $"{query.Text} {source}",
+                        Downloads = 100,
+                    },
+                ],
+                TotalHits = 1,
+                Offset = query.Offset,
+                Limit = query.Limit,
+            };
+        }
+
+        public Task<ModProject> GetProjectAsync(string projectId, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ModVersion>> GetVersionsAsync(string projectId, ModVersionQuery query, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ModCategory>> GetCategoriesAsync(ModProjectType type = ModProjectType.Mod, CancellationToken ct = default) =>
+            throw new NotSupportedException();
     }
 }

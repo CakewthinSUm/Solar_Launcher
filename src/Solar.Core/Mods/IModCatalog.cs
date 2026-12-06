@@ -12,6 +12,12 @@ public interface IModCatalog
 
     Task<ModSearchPage> SearchAsync(ModSearchQuery query, CancellationToken ct = default);
 
+    /// <summary>支持渐进式返回的搜索：先完成的源会通过 <paramref name="partialProgress"/> 立即上报。</summary>
+    Task<ModSearchPage> SearchAsync(
+        ModSearchQuery query,
+        IProgress<ModSearchPage>? partialProgress,
+        CancellationToken ct = default) => SearchAsync(query, ct);
+
     Task<ModProject> GetProjectAsync(string projectId, CancellationToken ct = default);
 
     Task<IReadOnlyList<ModVersion>> GetVersionsAsync(
@@ -35,6 +41,12 @@ public interface IModCatalog
 public interface IModCatalogService
 {
     Task<ModSearchPage> SearchAsync(ModSearchQuery query, CancellationToken ct = default);
+
+    /// <summary>支持渐进式返回的搜索：先完成的源会通过 <paramref name="partialProgress"/> 立即上报。</summary>
+    Task<ModSearchPage> SearchAsync(
+        ModSearchQuery query,
+        IProgress<ModSearchPage>? partialProgress,
+        CancellationToken ct = default) => SearchAsync(query, ct);
 
     Task<ModProject> GetProjectAsync(ModSource source, string projectId, CancellationToken ct = default);
 

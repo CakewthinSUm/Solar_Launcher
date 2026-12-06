@@ -103,7 +103,7 @@ public sealed record AddonProjectRequest(ModProject Project, GameVersion? GameVe
 /// </summary>
 public sealed partial class AddonDownloadViewModel : ViewModelBase
 {
-    private const int PageSize = 40;
+    private const int PageSize = 20;
     private const string AllVersions = "全部版本";
 
     /// <summary>搜索框的防抖间隔。打字时每敲一个字母就发请求，两个源都会限流。</summary>
@@ -273,7 +273,12 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
 
             if (IsModpack)
             {
-                await LoadGameVersionsAsync();
+                if (GameVersions.Count == 0)
+                {
+                    GameVersions.Add(AllVersions);
+                }
+
+                SelectedGameVersion = AllVersions;
             }
         }
         catch (Exception ex)
@@ -287,15 +292,22 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
             IsBusy = false;
         }
 
-        // 首次进入就给出默认内容（热门条目），不必让用户先打字
-        await SearchAsync(reset: true);
+        // 首次进入就给出默认内容（热门条目），不必让用户先打字；
+        // 整合包的游戏版本列表与搜索并行拉取，避免版本清单慢拖住整页加载。
+        if (IsModpack)
+        {
+            await Task.WhenAll(LoadGameVersionsAsync(), SearchAsync(reset: true));
+        }
+        else
+        {
+            await SearchAsync(reset: true);
+        }
     }
 
     private async Task LoadGameVersionsAsync()
     {
         if (GameVersions.Count > 1)
         {
-            SelectedGameVersion = AllVersions;
             return;
         }
 
@@ -322,7 +334,10 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
             _logger.LogWarning(ex, "加载游戏版本列表失败");
         }
 
-        SelectedGameVersion = AllVersions;
+        if (string.IsNullOrEmpty(SelectedGameVersion))
+        {
+            SelectedGameVersion = AllVersions;
+        }
     }
 
     partial void OnSelectedVersionChanged(GameVersion? value)
@@ -388,53 +403,33 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
             _offset = 0;
         }
 
+        var completed = false;
+
         try
         {
             IsSearching = true;
             ErrorMessage = null;
             DegradedHint = null;
 
-            var page = await _catalog.SearchAsync(BuildQuery(), cts.Token);
+            IProgress<ModSearchPage>? progress = reset
+                ? new Progress<ModSearchPage>(partial =>
+                {
+                    if (!completed && !cts.Token.IsCancellationRequested && ReferenceEquals(_searchCts, cts))
+                    {
+                        ApplyPage(partial, reset: true, isFinal: false);
+                    }
+                })
+                : null;
+
+            var page = await _catalog.SearchAsync(BuildQuery(), progress, cts.Token);
 
             if (cts.Token.IsCancellationRequested)
             {
                 return;
             }
 
-            if (reset)
-            {
-                Results.Clear();
-            }
-
-            var added = 0;
-            foreach (var project in page.Items)
-            {
-                // 双源合并时两个源各自按 offset 取一页，翻页会拿到重复项目
-                if (Results.Any(c => c.Project.Source == project.Source && c.Project.Id == project.Id))
-                {
-                    continue;
-                }
-
-                Results.Add(new AddonCardViewModel(project));
-                added++;
-            }
-
-            // offset 按「这一页取回多少条」推进，而不是按新增条数：
-            // 双源合并后重排，重复项会被去重掉，按新增数推进会一直停在同一个窗口。
-            _offset += page.Items.Count;
-            HasResults = Results.Count > 0;
-
-            // 这一页全是重复项时说明已经到底，再点「加载更多」只会拿到同样的内容
-            CanLoadMore = page.Items.Count >= PageSize && (added > 0 || reset);
-            TotalText = Results.Count == 0
-                ? ""
-                : $"已显示 {Results.Count} 项" + (page.TotalHits > 0 ? $"，共约 {page.TotalHits:N0} 项" : "");
-
-            if (page.FailedSources.Count > 0)
-            {
-                DegradedHint = string.Join("、", page.FailedSources.Select(SourceName))
-                               + " 暂时不可用，当前结果不完整。";
-            }
+            completed = true;
+            ApplyPage(page, reset, isFinal: true);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -449,10 +444,55 @@ public sealed partial class AddonDownloadViewModel : ViewModelBase
         }
         finally
         {
+            completed = true;
             if (ReferenceEquals(_searchCts, cts))
             {
                 IsSearching = false;
             }
+        }
+    }
+
+    private void ApplyPage(ModSearchPage page, bool reset, bool isFinal)
+    {
+        if (reset)
+        {
+            Results.Clear();
+        }
+
+        var added = 0;
+        foreach (var project in page.Items)
+        {
+            // 双源合并时两个源各自按 offset 取一页，翻页会拿到重复项目
+            if (Results.Any(c => c.Project.Source == project.Source && c.Project.Id == project.Id))
+            {
+                continue;
+            }
+
+            Results.Add(new AddonCardViewModel(project));
+            added++;
+        }
+
+        HasResults = Results.Count > 0;
+        TotalText = Results.Count == 0
+            ? ""
+            : $"已显示 {Results.Count} 项" + (page.TotalHits > 0 ? $"，共约 {page.TotalHits:N0} 项" : "");
+
+        if (!isFinal)
+        {
+            return;
+        }
+
+        // offset 按「这一页取回多少条」推进，而不是按新增条数：
+        // 双源合并后重排，重复项会被去重掉，按新增数推进会一直停在同一个窗口。
+        _offset += page.Items.Count;
+
+        // 这一页全是重复项时说明已经到底，再点「加载更多」只会拿到同样的内容
+        CanLoadMore = page.Items.Count >= PageSize && (added > 0 || reset);
+
+        if (page.FailedSources.Count > 0)
+        {
+            DegradedHint = string.Join("、", page.FailedSources.Select(SourceName))
+                           + " 暂时不可用，当前结果不完整。";
         }
     }
 

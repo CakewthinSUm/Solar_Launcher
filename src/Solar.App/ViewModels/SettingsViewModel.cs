@@ -19,8 +19,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private readonly IDialogService _dialogs;
     private readonly AppPaths _paths;
 
-    /// <summary>换源后要清掉磁盘缓存，否则还会拿到旧源的内容。</summary>
+    /// <summary>换源后要清掉磁盘缓存与主机健康记录，否则还会拿到旧源的内容或沿用旧源的降级状态。</summary>
     private readonly ModCache _modCache;
+    private readonly ModHttp _modHttp;
     private readonly ILogger<SettingsViewModel> _logger;
 
     /// <summary>0 = 自动分配，1 = 手动配置。RadioButtons 只认索引。</summary>
@@ -102,6 +103,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         IDialogService dialogs,
         AppPaths paths,
         ModCache modCache,
+        ModHttp modHttp,
         ILogger<SettingsViewModel> logger)
     {
         _settings = settings;
@@ -111,6 +113,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _dialogs = dialogs;
         _paths = paths;
         _modCache = modCache;
+        _modHttp = modHttp;
         _logger = logger;
 
         LoadFromSettings();
@@ -538,6 +541,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             if (modSourceChanged)
             {
                 _modCache.Clear();
+                _modHttp.ResetHostHealth();
             }
 
             OnPropertyChanged(nameof(HasUnsavedChanges));
