@@ -8,7 +8,12 @@ param(
     [string[]]$Runtime = @("win-x64"),
     [string]$Configuration = "Release",
     [switch]$NoZip,
-    [switch]$SingleFile
+    [switch]$SingleFile,
+    [string]$Repo = "CakewthinSUm/Solar_Launcher",
+    [string]$Notes = "",
+    [string]$NotesFile = "",
+    [string]$Tag = "",
+    [switch]$Prerelease
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,11 +32,22 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     }
 }
 
+$effectiveTag = if (-not [string]::IsNullOrWhiteSpace($Tag)) {
+    $Tag.Trim()
+} elseif ($Version -match '^[vV]') {
+    $Version
+} else {
+    "v$Version"
+}
+
+$isPrerelease = $Prerelease.IsPresent -or ($Version -match '-')
+
 # MSBuild/NuGet 只接受数字开头的版本号；dev 这类标签只用于产物命名
 $publishVersion = if ($Version -match '^\d+(\.\d+){1,3}(-[0-9A-Za-z.-]+)?$') { $Version } else { "0.0.0-$Version" }
 $assemblyVersion = if ($Version -match '^(\d+\.\d+\.\d+)') { "$($Matches[1]).0" } else { "0.0.0.0" }
 
 $generatedArtifacts = [System.Collections.Generic.List[string]]::new()
+$manifestAssets = [ordered]@{}
 
 foreach ($rid in $Runtime) {
     if ($SingleFile) {
@@ -74,7 +90,16 @@ foreach ($rid in $Runtime) {
         $final = Join-Path $outRoot "$assetName.exe"
         Copy-Item $exe $final -Force
         $generatedArtifacts.Add($final)
-        $sizeMb = [math]::Round((Get-Item $final).Length / 1MB, 1)
+        $size = (Get-Item $final).Length
+        $sizeMb = [math]::Round($size / 1MB, 1)
+        $fileName = [System.IO.Path]::GetFileName($final)
+        $sha256 = (Get-FileHash -Path $final -Algorithm SHA256).Hash.ToLowerInvariant()
+        $manifestAssets["$rid-singlefile"] = [ordered]@{
+            name   = $fileName
+            url    = "https://github.com/$Repo/releases/download/$effectiveTag/$fileName"
+            sha256 = $sha256
+            size   = $size
+        }
         Write-Host "    $final ($sizeMb MB)"
         continue
     }
@@ -112,7 +137,16 @@ foreach ($rid in $Runtime) {
         Write-Host "==> 打包 $zip"
         Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
         $generatedArtifacts.Add($zip)
-        $sizeMb = [math]::Round((Get-Item $zip).Length / 1MB, 1)
+        $size = (Get-Item $zip).Length
+        $sizeMb = [math]::Round($size / 1MB, 1)
+        $fileName = [System.IO.Path]::GetFileName($zip)
+        $sha256 = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        $manifestAssets["$rid-portable"] = [ordered]@{
+            name   = $fileName
+            url    = "https://github.com/$Repo/releases/download/$effectiveTag/$fileName"
+            sha256 = $sha256
+            size   = $size
+        }
         Write-Host "    $zip ($sizeMb MB)"
     }
 }
@@ -126,6 +160,50 @@ if ($generatedArtifacts.Count -gt 0) {
     }
     [System.IO.File]::WriteAllLines($sumsPath, $lines, [System.Text.UTF8Encoding]::new($false))
     Write-Host "==> 校验清单 $sumsPath"
+
+    $effectiveNotes = $Notes
+    if ([string]::IsNullOrWhiteSpace($effectiveNotes) -and -not [string]::IsNullOrWhiteSpace($NotesFile)) {
+        if (-not (Test-Path $NotesFile)) {
+            throw "指定的更新日志文件不存在: $NotesFile"
+        }
+        $effectiveNotes = Get-Content $NotesFile -Raw -Encoding UTF8
+    }
+
+    $manifestPath = Join-Path $outRoot "latest.json"
+    $mergedAssets = [ordered]@{}
+    if (Test-Path $manifestPath) {
+        try {
+            $existing = Get-Content $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($existing.version -eq $Version -and $null -ne $existing.assets) {
+                foreach ($prop in $existing.assets.PSObject.Properties) {
+                    $mergedAssets[$prop.Name] = $prop.Value
+                }
+            }
+        }
+        catch {
+            Write-Warning "读取已有 latest.json 失败，将重新生成: $_"
+        }
+    }
+
+    foreach ($key in $manifestAssets.Keys) {
+        $mergedAssets[$key] = $manifestAssets[$key]
+    }
+
+    $manifest = [ordered]@{
+        version     = $Version
+        tag         = $effectiveTag
+        title       = $effectiveTag
+        prerelease  = $isPrerelease
+        publishedAt = [DateTimeOffset]::UtcNow.ToString("O")
+        notes       = if ($null -eq $effectiveNotes) { "" } else { $effectiveNotes.Trim() }
+        releaseUrl  = "https://github.com/$Repo/releases/tag/$effectiveTag"
+        assets      = $mergedAssets
+    }
+
+    $json = $manifest | ConvertTo-Json -Depth 6
+    [System.IO.File]::WriteAllText($manifestPath, $json, [System.Text.UTF8Encoding]::new($false))
+    Write-Host "==> 静态更新清单 $manifestPath"
+    Write-Host "    发版时请将 latest.json 与 SHA256SUMS.txt 随安装包一并上传到 GitHub Release。"
 }
 
 Write-Host "完成。"

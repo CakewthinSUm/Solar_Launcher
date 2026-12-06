@@ -35,6 +35,7 @@ public sealed class AppPaths
     public string Updates => Path.Combine(Data, "updates");
     public string SettingsFile => Path.Combine(Data, "settings.json");
     public string AccountsFile => Path.Combine(Data, "accounts.json");
+    public string UpdateCacheFile => Path.Combine(Data, "update-cache.json");
 
     /// <summary>DPAPI 加密保存的 Xbox / XSTS / Minecraft 会话缓存。</summary>
     public string MsaAccountsFile => Path.Combine(Data, "msa-accounts.json");

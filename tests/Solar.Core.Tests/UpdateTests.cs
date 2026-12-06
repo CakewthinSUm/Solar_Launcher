@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -114,6 +115,11 @@ public sealed class UpdateTests : IDisposable
 
         var handler = new StubHttpHandler(req =>
         {
+            if (req.RequestUri!.AbsoluteUri.EndsWith("latest.json", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+
             if (req.RequestUri!.AbsoluteUri.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
             {
                 return new HttpResponseMessage(HttpStatusCode.OK)
@@ -303,6 +309,183 @@ public sealed class UpdateTests : IDisposable
         Assert.Contains("Copy-WithRetry $_.FullName $dst", portableScript, StringComparison.Ordinal);
         Assert.DoesNotContain(".minecraft", portableScript, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Remove-Item -LiteralPath $installDir", portableScript, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GitHubReleaseClient_UsesStaticManifestWithoutCallingApi()
+    {
+        const string sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        var paths = new AppPaths(_root);
+        paths.EnsureCreated();
+
+        var manifestJson = $$"""
+        {
+          "version": "0.3.0",
+          "tag": "v0.3.0",
+          "title": "Solar Launcher v0.3.0",
+          "prerelease": false,
+          "notes": "静态清单发布",
+          "releaseUrl": "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.0",
+          "assets": {
+            "win-x64-singlefile": {
+              "name": "SolarLauncher-0.3.0-win-x64-singlefile.exe",
+              "url": "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.0/SolarLauncher-0.3.0-win-x64-singlefile.exe",
+              "sha256": "{{sha}}",
+              "size": 123456
+            }
+          }
+        }
+        """;
+
+        var requestedUrls = new List<string>();
+        var handler = new StubHttpHandler(req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            requestedUrls.Add(url);
+
+            if (url.Contains("api.github.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(manifestJson, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new GitHubReleaseClient(
+            http,
+            new UpdateOptions(),
+            NullLogger<GitHubReleaseClient>.Instance,
+            paths);
+
+        var update = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.5-beta"),
+            "win-x64",
+            AppDistributionKind.SingleFile,
+            UpdateChannel.Auto);
+
+        Assert.NotNull(update);
+        Assert.Equal("0.3.0", update.Version.ToString());
+        Assert.Equal("SolarLauncher-0.3.0-win-x64-singlefile.exe", update.AssetName);
+        Assert.Equal(sha, update.ExpectedSha256);
+        Assert.Single(requestedUrls);
+        Assert.Equal(
+            "https://github.com/CakewthinSUm/Solar_Launcher/releases/latest/download/latest.json",
+            requestedUrls[0]);
+    }
+
+    [Fact]
+    public async Task GitHubReleaseClient_HonorsCooldownAndETag304()
+    {
+        var paths = new AppPaths(_root);
+        paths.EnsureCreated();
+
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+        var callCount = 0;
+        string? seenIfNoneMatch = null;
+
+        var manifestJson = """
+        {
+          "version": "0.3.0",
+          "tag": "v0.3.0",
+          "assets": {
+            "win-x64-portable": {
+              "name": "SolarLauncher-0.3.0-win-x64.zip",
+              "url": "https://example.invalid/SolarLauncher-0.3.0-win-x64.zip",
+              "size": 100
+            }
+          }
+        }
+        """;
+
+        var handler = new StubHttpHandler(req =>
+        {
+            callCount++;
+            seenIfNoneMatch = req.Headers.TryGetValues("If-None-Match", out var vals)
+                ? string.Join(",", vals)
+                : null;
+
+            if (callCount == 1)
+            {
+                var ok = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(manifestJson, Encoding.UTF8, "application/json"),
+                };
+                ok.Headers.ETag = new EntityTagHeaderValue("\"etag-v030\"");
+                return ok;
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotModified);
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new GitHubReleaseClient(
+            http,
+            new UpdateOptions(),
+            NullLogger<GitHubReleaseClient>.Instance,
+            paths,
+            () => now);
+
+        // 首次静默检查：请求网络并缓存 ETag
+        var first = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.5"),
+            "win-x64",
+            AppDistributionKind.PortableDirectory,
+            UpdateChannel.Auto,
+            force: false);
+        Assert.NotNull(first);
+        Assert.Equal(1, callCount);
+
+        // 冷却期内非强制检查：直接命中本地缓存，不再请求网络
+        now = now.AddHours(2);
+        var cached = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.5"),
+            "win-x64",
+            AppDistributionKind.PortableDirectory,
+            UpdateChannel.Auto,
+            force: false);
+        Assert.NotNull(cached);
+        Assert.Equal("0.3.0", cached.Version.ToString());
+        Assert.Equal(1, callCount);
+
+        // 强制检查：携带 If-None-Match，收到 304 后复用缓存
+        var forced = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.5"),
+            "win-x64",
+            AppDistributionKind.PortableDirectory,
+            UpdateChannel.Auto,
+            force: true);
+        Assert.NotNull(forced);
+        Assert.Equal(2, callCount);
+        Assert.Equal("\"etag-v030\"", seenIfNoneMatch);
+    }
+
+    [Fact]
+    public async Task GitHubReleaseClient_ReportsFriendlyMessageWhenApiReturns403()
+    {
+        var handler = new StubHttpHandler(req =>
+        {
+            if (req.RequestUri!.AbsoluteUri.EndsWith("latest.json", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.Forbidden);
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new GitHubReleaseClient(http, new UpdateOptions(), NullLogger<GitHubReleaseClient>.Instance);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.5"),
+            "win-x64",
+            AppDistributionKind.SingleFile,
+            UpdateChannel.Auto));
+
+        Assert.Contains("403", ex.Message);
     }
 
     private UpdateService CreateUpdateService(

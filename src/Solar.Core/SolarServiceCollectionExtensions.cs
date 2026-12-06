@@ -148,7 +148,8 @@ public static class SolarServiceCollectionExtensions
         services.AddSingleton(sp => new GitHubReleaseClient(
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(UpdateHttpClientName),
             sp.GetRequiredService<UpdateOptions>(),
-            sp.GetRequiredService<ILogger<GitHubReleaseClient>>()));
+            sp.GetRequiredService<ILogger<GitHubReleaseClient>>(),
+            sp.GetRequiredService<AppPaths>()));
 
         services.AddSingleton<IUpdateService>(sp => new UpdateService(
             sp.GetRequiredService<GitHubReleaseClient>(),
