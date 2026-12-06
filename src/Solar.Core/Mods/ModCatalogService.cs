@@ -8,14 +8,21 @@ namespace Solar.Core.Mods;
 /// </summary>
 public sealed class ModCatalogService(
     IEnumerable<IModCatalog> catalogs,
-    ILogger<ModCatalogService> logger) : IModCatalogService
+    ILogger<ModCatalogService> logger,
+    ModCache? cache = null) : IModCatalogService
 {
     /// <summary>跨源去重允许的更新时间差。两个源的收录时间常有几天出入。</summary>
     private static readonly TimeSpan DedupWindow = TimeSpan.FromDays(7);
 
     private readonly IReadOnlyList<IModCatalog> _catalogs = catalogs.ToList();
 
-    public async Task<ModSearchPage> SearchAsync(ModSearchQuery query, CancellationToken ct = default)
+    public Task<ModSearchPage> SearchAsync(ModSearchQuery query, CancellationToken ct = default) =>
+        SearchAsync(query, partialProgress: null, ct);
+
+    public async Task<ModSearchPage> SearchAsync(
+        ModSearchQuery query,
+        IProgress<ModSearchPage>? partialProgress,
+        CancellationToken ct = default)
     {
         var targets = query.Source is { } single
             ? _catalogs.Where(c => c.Source == single).ToList()
@@ -26,26 +33,71 @@ public sealed class ModCatalogService(
             return new ModSearchPage();
         }
 
+        var cacheKey = BuildSearchCacheKey(query);
+        if (cache?.ReadSearch(cacheKey) is { } cached)
+        {
+            return cached;
+        }
+
         // 单源查询不需要合并，直接返回，省掉去重开销
         if (targets.Count == 1)
         {
-            return await targets[0].SearchAsync(query, ct).ConfigureAwait(false);
+            var singlePage = await targets[0].SearchAsync(query, ct).ConfigureAwait(false);
+            if (singlePage.FailedSources.Count == 0)
+            {
+                cache?.WriteSearch(cacheKey, singlePage);
+            }
+
+            return singlePage;
         }
 
-        // 两个源各要一页，合并后按 (Offset+Limit) 截断，保证“加载更多”语义一致
+        // 两个源各自并发拉一页，先完成的一方立即通过 partialProgress 上报，
+        // 避免慢源阻塞界面等待；全部完成后再合并去重。
         var take = Math.Max(1, query.Limit);
-        var tasks = targets.Select(c => SearchSafelyAsync(c, query with { Limit = take }, ct)).ToList();
-        var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+        var pending = targets.Select(c => SearchSafelyAsync(c, query with { Limit = take }, ct)).ToList();
+        var completed = new List<(ModSource Source, ModSearchPage? Page, Exception? Error)>(targets.Count);
 
-        var failed = results.Where(r => r.Error is not null).Select(r => r.Source).ToList();
-        var succeeded = results.Where(r => r.Page is not null).ToList();
+        while (pending.Count > 0)
+        {
+            var finished = await Task.WhenAny(pending).ConfigureAwait(false);
+            pending.Remove(finished);
+            var result = await finished.ConfigureAwait(false);
+            completed.Add(result);
 
+            if (partialProgress is not null && pending.Count > 0 && result.Page is not null)
+            {
+                partialProgress.Report(BuildMergedPage(query, take, completed, includeFailed: false));
+            }
+        }
+
+        var succeeded = completed.Where(r => r.Page is not null).ToList();
         if (succeeded.Count == 0)
         {
             // 全部失败时抛出第一个原因，让 UI 能显示具体是网络还是配置问题
-            var first = results.Select(r => r.Error).FirstOrDefault(e => e is not null);
+            var first = completed.Select(r => r.Error).FirstOrDefault(e => e is not null);
             throw first ?? new InvalidOperationException("所有 Mod 源都不可用。");
         }
+
+        var page = BuildMergedPage(query, take, completed, includeFailed: true);
+
+        if (page.FailedSources.Count == 0)
+        {
+            cache?.WriteSearch(cacheKey, page);
+        }
+
+        return page;
+    }
+
+    private static ModSearchPage BuildMergedPage(
+        ModSearchQuery query,
+        int take,
+        IReadOnlyList<(ModSource Source, ModSearchPage? Page, Exception? Error)> results,
+        bool includeFailed)
+    {
+        var succeeded = results.Where(r => r.Page is not null).ToList();
+        var failed = includeFailed
+            ? results.Where(r => r.Error is not null).Select(r => r.Source).ToList()
+            : [];
 
         var merged = Deduplicate(succeeded.SelectMany(r => r.Page!.Items));
         var ordered = query.Sort switch
@@ -216,6 +268,18 @@ public sealed class ModCatalogService(
             .ThenByDescending(v => v.PublishedAt ?? DateTimeOffset.MinValue)
             .First();
     }
+
+    private static string BuildSearchCacheKey(ModSearchQuery query) => string.Join('|',
+        (int)query.Type,
+        query.Source?.ToString() ?? "all",
+        (int)query.Sort,
+        Math.Max(0, query.Offset),
+        Math.Max(1, query.Limit),
+        (query.Text ?? "").Trim(),
+        query.GameVersion?.Trim() ?? "",
+        query.Loader?.ToString() ?? "",
+        query.Category?.Source.ToString() ?? "",
+        query.Category?.Key ?? "");
 
     private IModCatalog Catalog(ModSource source) =>
         _catalogs.FirstOrDefault(c => c.Source == source)

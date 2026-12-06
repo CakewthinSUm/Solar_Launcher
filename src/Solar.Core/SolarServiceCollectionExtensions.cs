@@ -94,7 +94,13 @@ public static class SolarServiceCollectionExtensions
 
         // 目录与安装器都是单例，ModHttp 也必须跟着单例，
         // 否则会变成“单例持有瞬时依赖”。HttpClient 由工厂创建，底层 handler 仍会被池化。
-        services.AddHttpClient(ModHttpClientName, ConfigureModHttpClient);
+        services.AddHttpClient(ModHttpClientName, ConfigureModHttpClient)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AutomaticDecompression = System.Net.DecompressionMethods.All,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            });
         services.AddSingleton(sp => new ModHttp(
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(ModHttpClientName),
             sp.GetRequiredService<ModEndpoints>(),
