@@ -262,7 +262,7 @@ public sealed partial class AppUpdateCoordinator : ObservableObject
 
         try
         {
-            var result = await _updateService.CheckForUpdatesAsync(channelOverride);
+            var result = await _updateService.CheckForUpdatesAsync(channelOverride, force: !silent);
             RunOnUi(() =>
             {
                 AvailableUpdate = result.AvailableUpdate;

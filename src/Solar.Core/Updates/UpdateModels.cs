@@ -17,7 +17,36 @@ public enum AppDistributionKind
 public sealed record UpdateOptions(
     string RepositoryOwner = "CakewthinSUm",
     string RepositoryName = "Solar_Launcher",
-    string ApiBaseUrl = "https://api.github.com");
+    string ApiBaseUrl = "https://api.github.com",
+    string? ManifestUrl = null)
+{
+    public string GetManifestUrl() =>
+        !string.IsNullOrWhiteSpace(ManifestUrl)
+            ? ManifestUrl.Trim()
+            : $"https://github.com/{RepositoryOwner}/{RepositoryName}/releases/latest/download/latest.json";
+}
+
+/// <summary>发版附带的静态 <c>latest.json</c> 清单结构（用于绕过 GitHub API 60 次/小时限流）。</summary>
+public sealed class UpdateManifestDto
+{
+    public string? Version { get; set; }
+    public string? Tag { get; set; }
+    public string? Title { get; set; }
+    public bool Prerelease { get; set; }
+    public DateTimeOffset? PublishedAt { get; set; }
+    public string? Notes { get; set; }
+    public string? ReleaseUrl { get; set; }
+    public Dictionary<string, UpdateManifestAssetDto>? Assets { get; set; }
+}
+
+/// <summary>静态清单中的单个更新包条目。</summary>
+public sealed class UpdateManifestAssetDto
+{
+    public string? Name { get; set; }
+    public string? Url { get; set; }
+    public string? Sha256 { get; set; }
+    public long Size { get; set; }
+}
 
 /// <summary>当前进程的运行环境信息：版本、架构、分发形态与真实安装目录。</summary>
 public sealed record AppRuntimeEnvironment(

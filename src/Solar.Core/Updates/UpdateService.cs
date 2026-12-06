@@ -14,6 +14,7 @@ public interface IUpdateService
 
     Task<UpdateCheckResult> CheckForUpdatesAsync(
         UpdateChannel? channelOverride = null,
+        bool force = true,
         CancellationToken ct = default);
 
     Task<string> DownloadUpdateAsync(
@@ -60,6 +61,7 @@ public sealed class UpdateService : IUpdateService
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(
         UpdateChannel? channelOverride = null,
+        bool force = true,
         CancellationToken ct = default)
     {
         var channel = channelOverride ?? _settings.Current.UpdateChannel;
@@ -68,6 +70,7 @@ public sealed class UpdateService : IUpdateService
             Runtime.ArchitectureRid,
             Runtime.DistributionKind,
             channel,
+            force,
             ct);
 
         if (latest is null)

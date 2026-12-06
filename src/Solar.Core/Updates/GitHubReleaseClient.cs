@@ -1,16 +1,25 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
+using Solar.Core.Json;
+using Solar.Core.Paths;
 using Solar.Core.Settings;
 
 namespace Solar.Core.Updates;
 
 /// <summary>
-/// 从 GitHub Releases API 查询最新版本并匹配对应架构与分发形态的资产。
+/// 从 GitHub Releases 查询最新版本并匹配对应架构与分发形态的资产。
+/// <para>
+/// 优先请求发版附带的静态 <c>latest.json</c>（不经过 <c>api.github.com</c>，彻底避免 60 次/小时 IP 限流 403），
+/// 并配合 6 小时本地冷却与 <c>ETag</c> 304 缓存；仅在旧版本尚无 <c>latest.json</c>（404）时回退到 GitHub REST API。
+/// </para>
 /// </summary>
 public sealed class GitHubReleaseClient
 {
+    public static readonly TimeSpan AutoCheckCooldown = TimeSpan.FromHours(6);
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -18,15 +27,21 @@ public sealed class GitHubReleaseClient
 
     private readonly HttpClient _http;
     private readonly UpdateOptions _options;
+    private readonly AppPaths? _paths;
+    private readonly Func<DateTimeOffset> _utcNow;
     private readonly ILogger<GitHubReleaseClient> _logger;
 
     public GitHubReleaseClient(
         HttpClient http,
         UpdateOptions options,
-        ILogger<GitHubReleaseClient> logger)
+        ILogger<GitHubReleaseClient> logger,
+        AppPaths? paths = null,
+        Func<DateTimeOffset>? utcNow = null)
     {
         _http = http;
         _options = options;
+        _paths = paths;
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _logger = logger;
     }
 
@@ -35,25 +50,252 @@ public sealed class GitHubReleaseClient
         string architectureRid,
         AppDistributionKind distributionKind,
         UpdateChannel channel,
+        bool force = true,
         CancellationToken ct = default)
     {
+        var manifestUrl = _options.GetManifestUrl();
         var apiBase = _options.ApiBaseUrl.TrimEnd('/');
-        var url = $"{apiBase}/repos/{_options.RepositoryOwner}/{_options.RepositoryName}/releases?per_page=20";
+        var apiUrl = $"{apiBase}/repos/{_options.RepositoryOwner}/{_options.RepositoryName}/releases?per_page=20";
+        var now = _utcNow();
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        var cache = await TryReadCacheAsync(ct).ConfigureAwait(false);
+
+        if (!force && cache is not null)
+        {
+            if (cache.Manifest is not null
+                && string.Equals(cache.ManifestUrl, manifestUrl, StringComparison.OrdinalIgnoreCase)
+                && now - cache.ManifestCheckedAtUtc < AutoCheckCooldown)
+            {
+                return EvaluateManifest(cache.Manifest, currentVersion, architectureRid, distributionKind, channel);
+            }
+
+            if (cache.Manifest is null
+                && cache.ApiReleases is not null
+                && string.Equals(cache.ApiUrl, apiUrl, StringComparison.OrdinalIgnoreCase)
+                && now - cache.ApiCheckedAtUtc < AutoCheckCooldown)
+            {
+                return await EvaluateReleasesAsync(
+                    cache.ApiReleases, currentVersion, architectureRid, distributionKind, channel, ct).ConfigureAwait(false);
+            }
+        }
+
+        // 1. 主路径：静态 latest.json（无 api.github.com 未认证限流）
+        var (manifestResolved, manifestResult) = await TryFetchFromManifestAsync(
+            manifestUrl, cache, now, currentVersion, architectureRid, distributionKind, channel, ct).ConfigureAwait(false);
+        if (manifestResolved)
+        {
+            return manifestResult;
+        }
+
+        // 2. 回退路径：仅当 latest.json 不存在（404，如历史版本未附带）时请求 api.github.com
+        return await FetchFromGitHubApiAsync(
+            apiUrl, cache, now, currentVersion, architectureRid, distributionKind, channel, ct).ConfigureAwait(false);
+    }
+
+    private async Task<(bool Resolved, UpdateInfo? Update)> TryFetchFromManifestAsync(
+        string manifestUrl,
+        UpdateCheckCache? cache,
+        DateTimeOffset now,
+        SemanticVersion currentVersion,
+        string architectureRid,
+        AppDistributionKind distributionKind,
+        UpdateChannel channel,
+        CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, manifestUrl);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+        if (cache?.Manifest is not null
+            && string.Equals(cache.ManifestUrl, manifestUrl, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(cache.ManifestETag))
+        {
+            request.Headers.TryAddWithoutValidation("If-None-Match", cache.ManifestETag);
+        }
+
+        using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.NotModified && cache?.Manifest is not null)
+        {
+            cache.ManifestCheckedAtUtc = now;
+            await TryWriteCacheAsync(cache, ct).ConfigureAwait(false);
+            return (true, EvaluateManifest(cache.Manifest, currentVersion, architectureRid, distributionKind, channel));
+        }
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            _logger.LogDebug("静态更新清单不存在（404），回退到 GitHub Releases API: {Url}", manifestUrl);
+            return (false, null);
+        }
+
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            if (cache?.Manifest is not null)
+            {
+                _logger.LogWarning("请求静态更新清单受限（HTTP {Status}），已回退使用本地缓存", (int)response.StatusCode);
+                return (true, EvaluateManifest(cache.Manifest, currentVersion, architectureRid, distributionKind, channel));
+            }
+
+            throw new HttpRequestException(
+                $"请求更新清单受限（HTTP {(int)response.StatusCode}），请稍后重试。",
+                null,
+                response.StatusCode);
+        }
+
+        response.EnsureSuccessStatusCode();
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var manifest = await JsonSerializer.DeserializeAsync<UpdateManifestDto>(stream, JsonOptions, ct).ConfigureAwait(false);
+        if (manifest is null || string.IsNullOrWhiteSpace(manifest.Version))
+        {
+            return (false, null);
+        }
+
+        var updatedCache = cache ?? new UpdateCheckCache();
+        updatedCache.ManifestUrl = manifestUrl;
+        updatedCache.ManifestETag = response.Headers.ETag?.ToString();
+        updatedCache.ManifestCheckedAtUtc = now;
+        updatedCache.Manifest = manifest;
+        await TryWriteCacheAsync(updatedCache, ct).ConfigureAwait(false);
+
+        return (true, EvaluateManifest(manifest, currentVersion, architectureRid, distributionKind, channel));
+    }
+
+    private async Task<UpdateInfo?> FetchFromGitHubApiAsync(
+        string apiUrl,
+        UpdateCheckCache? cache,
+        DateTimeOffset now,
+        SemanticVersion currentVersion,
+        string architectureRid,
+        AppDistributionKind distributionKind,
+        UpdateChannel channel,
+        CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, apiUrl);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
 
-        using var response = await _http.SendAsync(request, ct);
+        if (cache?.ApiReleases is not null
+            && string.Equals(cache.ApiUrl, apiUrl, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(cache.ApiETag))
+        {
+            request.Headers.TryAddWithoutValidation("If-None-Match", cache.ApiETag);
+        }
+
+        using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.NotModified && cache?.ApiReleases is not null)
+        {
+            cache.ApiCheckedAtUtc = now;
+            await TryWriteCacheAsync(cache, ct).ConfigureAwait(false);
+            return await EvaluateReleasesAsync(
+                cache.ApiReleases, currentVersion, architectureRid, distributionKind, channel, ct).ConfigureAwait(false);
+        }
+
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            if (cache?.ApiReleases is not null)
+            {
+                _logger.LogWarning("GitHub API 触发限流（HTTP {Status}），已回退使用本地缓存", (int)response.StatusCode);
+                return await EvaluateReleasesAsync(
+                    cache.ApiReleases, currentVersion, architectureRid, distributionKind, channel, ct).ConfigureAwait(false);
+            }
+
+            throw new HttpRequestException(
+                "GitHub API 触发限流（HTTP 403），请稍后重试，或等待新版发布包含静态 latest.json 清单。",
+                null,
+                response.StatusCode);
+        }
+
         response.EnsureSuccessStatusCode();
 
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        var releases = await JsonSerializer.DeserializeAsync<List<GitHubReleaseDto>>(stream, JsonOptions, ct);
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var releases = await JsonSerializer.DeserializeAsync<List<GitHubReleaseDto>>(stream, JsonOptions, ct).ConfigureAwait(false);
         if (releases is null || releases.Count == 0)
         {
             return null;
         }
 
+        var updatedCache = cache ?? new UpdateCheckCache();
+        updatedCache.ApiUrl = apiUrl;
+        updatedCache.ApiETag = response.Headers.ETag?.ToString();
+        updatedCache.ApiCheckedAtUtc = now;
+        updatedCache.ApiReleases = releases;
+        await TryWriteCacheAsync(updatedCache, ct).ConfigureAwait(false);
+
+        return await EvaluateReleasesAsync(
+            releases, currentVersion, architectureRid, distributionKind, channel, ct).ConfigureAwait(false);
+    }
+
+    private UpdateInfo? EvaluateManifest(
+        UpdateManifestDto manifest,
+        SemanticVersion currentVersion,
+        string architectureRid,
+        AppDistributionKind distributionKind,
+        UpdateChannel channel)
+    {
+        if (!SemanticVersion.TryParse(manifest.Version ?? manifest.Tag, out var version) || version is null)
+        {
+            return null;
+        }
+
+        var includePrerelease = channel switch
+        {
+            UpdateChannel.Prerelease => true,
+            UpdateChannel.Stable => false,
+            _ => currentVersion.IsPrerelease,
+        };
+
+        var isPrerelease = manifest.Prerelease || version.IsPrerelease;
+        if (!includePrerelease && isPrerelease)
+        {
+            return null;
+        }
+
+        if (version <= currentVersion)
+        {
+            return null;
+        }
+
+        var asset = SelectManifestAsset(manifest.Assets, architectureRid, distributionKind);
+        if (asset is null || string.IsNullOrWhiteSpace(asset.Url) || string.IsNullOrWhiteSpace(asset.Name))
+        {
+            _logger.LogDebug(
+                "跳过静态清单版本 {Version}：未找到匹配 {Rid}/{Kind} 的发布资产",
+                version,
+                architectureRid,
+                distributionKind);
+            return null;
+        }
+
+        var expectedSha256 = NormalizeSha256(asset.Sha256);
+        var tag = string.IsNullOrWhiteSpace(manifest.Tag) ? $"v{version}" : manifest.Tag!;
+        var title = string.IsNullOrWhiteSpace(manifest.Title) ? tag : manifest.Title!;
+        var releaseUrl = string.IsNullOrWhiteSpace(manifest.ReleaseUrl)
+            ? $"https://github.com/{_options.RepositoryOwner}/{_options.RepositoryName}/releases"
+            : manifest.ReleaseUrl!;
+
+        return new UpdateInfo(
+            Version: version,
+            TagName: tag,
+            Title: title,
+            ReleaseNotes: manifest.Notes ?? "",
+            PublishedAt: manifest.PublishedAt,
+            IsPrerelease: isPrerelease,
+            ReleasePageUrl: releaseUrl,
+            AssetName: asset.Name,
+            DownloadUrl: asset.Url,
+            AssetSize: asset.Size,
+            ExpectedSha256: expectedSha256);
+    }
+
+    private async Task<UpdateInfo?> EvaluateReleasesAsync(
+        IReadOnlyList<GitHubReleaseDto> releases,
+        SemanticVersion currentVersion,
+        string architectureRid,
+        AppDistributionKind distributionKind,
+        UpdateChannel channel,
+        CancellationToken ct)
+    {
         var includePrerelease = channel switch
         {
             UpdateChannel.Prerelease => true,
@@ -109,7 +351,7 @@ public sealed class GitHubReleaseClient
         }
 
         var (bestVersion, bestRelease, bestAsset) = best.Value;
-        var expectedSha256 = await TryFetchExpectedSha256Async(bestRelease.Assets, bestAsset.Name, ct);
+        var expectedSha256 = await TryFetchExpectedSha256Async(bestRelease.Assets, bestAsset.Name, ct).ConfigureAwait(false);
 
         return new UpdateInfo(
             Version: bestVersion,
@@ -124,6 +366,51 @@ public sealed class GitHubReleaseClient
             DownloadUrl: bestAsset.BrowserDownloadUrl!,
             AssetSize: bestAsset.Size,
             ExpectedSha256: expectedSha256);
+    }
+
+    internal static UpdateManifestAssetDto? SelectManifestAsset(
+        IReadOnlyDictionary<string, UpdateManifestAssetDto>? assets,
+        string architectureRid,
+        AppDistributionKind distributionKind)
+    {
+        if (assets is null || assets.Count == 0)
+        {
+            return null;
+        }
+
+        var preferredKey = distributionKind == AppDistributionKind.SingleFile
+            ? $"{architectureRid}-singlefile"
+            : $"{architectureRid}-portable";
+
+        foreach (var pair in assets)
+        {
+            if (string.Equals(pair.Key, preferredKey, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(pair.Value?.Url)
+                && !string.IsNullOrWhiteSpace(pair.Value?.Name))
+            {
+                return pair.Value;
+            }
+        }
+
+        var candidates = assets.Values
+            .Where(v => v is not null && !string.IsNullOrWhiteSpace(v.Name) && !string.IsNullOrWhiteSpace(v.Url))
+            .Select(v => new GitHubAssetDto
+            {
+                Name = v.Name,
+                Size = v.Size,
+                BrowserDownloadUrl = v.Url,
+            })
+            .ToList();
+
+        var matched = SelectMatchingAsset(candidates, architectureRid, distributionKind);
+        if (matched is null)
+        {
+            return null;
+        }
+
+        return assets.Values.FirstOrDefault(v =>
+            string.Equals(v.Name, matched.Name, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(v.Url, matched.BrowserDownloadUrl, StringComparison.OrdinalIgnoreCase));
     }
 
     internal static GitHubAssetDto? SelectMatchingAsset(
@@ -193,6 +480,19 @@ public sealed class GitHubReleaseClient
         return null;
     }
 
+    private static string? NormalizeSha256(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim();
+        return trimmed.Length == 64 && trimmed.All(Uri.IsHexDigit)
+            ? trimmed.ToLowerInvariant()
+            : null;
+    }
+
     private async Task<string?> TryFetchExpectedSha256Async(
         IReadOnlyList<GitHubAssetDto>? assets,
         string? assetName,
@@ -214,7 +514,7 @@ public sealed class GitHubReleaseClient
 
         try
         {
-            var text = await _http.GetStringAsync(sumsAsset.BrowserDownloadUrl!, ct);
+            var text = await _http.GetStringAsync(sumsAsset.BrowserDownloadUrl!, ct).ConfigureAwait(false);
             return ParseSha256ForAsset(text, assetName);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -222,6 +522,54 @@ public sealed class GitHubReleaseClient
             _logger.LogWarning(ex, "获取 SHA256SUMS.txt 失败，将跳过哈希校验");
             return null;
         }
+    }
+
+    private async Task<UpdateCheckCache?> TryReadCacheAsync(CancellationToken ct)
+    {
+        if (_paths is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await JsonFile.ReadAsync<UpdateCheckCache>(_paths.UpdateCacheFile, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "读取更新缓存失败，将忽略缓存");
+            return null;
+        }
+    }
+
+    private async Task TryWriteCacheAsync(UpdateCheckCache cache, CancellationToken ct)
+    {
+        if (_paths is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await JsonFile.WriteAsync(_paths.UpdateCacheFile, cache, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "写入更新缓存失败");
+        }
+    }
+
+    private sealed class UpdateCheckCache
+    {
+        public string? ManifestUrl { get; set; }
+        public string? ManifestETag { get; set; }
+        public DateTimeOffset ManifestCheckedAtUtc { get; set; }
+        public UpdateManifestDto? Manifest { get; set; }
+
+        public string? ApiUrl { get; set; }
+        public string? ApiETag { get; set; }
+        public DateTimeOffset ApiCheckedAtUtc { get; set; }
+        public List<GitHubReleaseDto>? ApiReleases { get; set; }
     }
 
     internal sealed class GitHubReleaseDto
