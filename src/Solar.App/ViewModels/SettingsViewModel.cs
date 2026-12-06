@@ -7,6 +7,7 @@ using Solar.Core.Memory;
 using Solar.Core.Mods;
 using Solar.Core.Paths;
 using Solar.Core.Settings;
+using Solar.Core.Updates;
 
 namespace Solar.App.ViewModels;
 
@@ -95,6 +96,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private string _curseForgeApiKey = "";
 
+    [ObservableProperty]
+    private bool _autoCheckUpdates;
+
+    /// <summary>0 = 自动跟随，1 = 仅正式版，2 = 包含预发布版。</summary>
+    [ObservableProperty]
+    private int _updateChannelIndex;
+
     public SettingsViewModel(
         ISettingsService settings,
         IMinecraftFolderService folders,
@@ -104,6 +112,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         AppPaths paths,
         ModCache modCache,
         ModHttp modHttp,
+        AppUpdateCoordinator updates,
         ILogger<SettingsViewModel> logger)
     {
         _settings = settings;
@@ -114,11 +123,14 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _paths = paths;
         _modCache = modCache;
         _modHttp = modHttp;
+        Updates = updates;
         _logger = logger;
 
         LoadFromSettings();
         RefreshMemoryInfo();
     }
+
+    public AppUpdateCoordinator Updates { get; }
 
     public string DataRoot => _paths.Root;
 
@@ -175,8 +187,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         base.OnPropertyChanged(e);
 
-        if (e.PropertyName is not nameof(HasUnsavedChanges)
-            and not nameof(IsBusy)
+        if (e.PropertyName == nameof(HasUnsavedChanges))
+        {
+            SaveCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        if (e.PropertyName is not nameof(IsBusy)
             and not nameof(DetectedJava)
             and not nameof(SystemMemoryText)
             and not nameof(AutoMemoryPreview)
@@ -185,6 +202,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             and not nameof(StatusMessage))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(HasUnsavedChanges)));
+            SaveCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -211,7 +229,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
                    || (AfterLaunchAction)Math.Clamp(AfterLaunchActionIndex, 0, 2) != saved.AfterLaunchAction
                    || (ModSourcePreference)Math.Clamp(ModSourcePreferenceIndex, 0, 2) != saved.ModSourcePreference
                    || NullIfBlank(ModMirrorUrl) != saved.ModMirrorUrl
-                   || NullIfBlank(CurseForgeApiKey) != saved.CurseForgeApiKey;
+                   || NullIfBlank(CurseForgeApiKey) != saved.CurseForgeApiKey
+                   || AutoCheckUpdates != saved.AutoCheckUpdates
+                   || (UpdateChannel)Math.Clamp(UpdateChannelIndex, 0, 2) != saved.UpdateChannel;
         }
     }
 
@@ -261,6 +281,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
         ModSourcePreferenceIndex = (int)s.ModSourcePreference;
         ModMirrorUrl = s.ModMirrorUrl ?? "";
         CurseForgeApiKey = s.CurseForgeApiKey ?? "";
+        AutoCheckUpdates = s.AutoCheckUpdates;
+        UpdateChannelIndex = (int)s.UpdateChannel;
+        OnPropertyChanged(nameof(HasUnsavedChanges));
     }
 
     /// <summary>
@@ -462,6 +485,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private void ResetToDefaults() => LoadFromSettings(new LauncherSettings());
 
     [RelayCommand]
+    private Task CheckForUpdatesAsync() =>
+        Updates.CheckManuallyAsync((UpdateChannel)Math.Clamp(UpdateChannelIndex, 0, 2));
+
+    [RelayCommand]
+    private Task OpenUpdateDialogAsync() => Updates.ShowUpdateDialogAndInstallAsync();
+
+    [RelayCommand(CanExecute = nameof(HasUnsavedChanges))]
     private async Task SaveAsync()
     {
         if (!await TrySaveAsync())
@@ -470,7 +500,6 @@ public sealed partial class SettingsViewModel : ViewModelBase
         }
 
         StatusMessage = "设置已保存";
-        await _dialogs.ShowMessageAsync("已保存", "设置已保存。");
     }
 
     /// <summary>离开页面时询问是否保存未提交的修改。</summary>
@@ -479,7 +508,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     /// <summary>
     /// 校验并写入设置。失败时已经提示过用户，返回 false。
-    /// 与 <see cref="SaveAsync"/> 分开，是因为离开页面时的保存不该再弹一次「已保存」。
+    /// 与 <see cref="SaveAsync"/> 分开，供离开页面确认等场景直接复用。
     /// </summary>
     public async Task<bool> TrySaveAsync()
     {
@@ -506,7 +535,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.AfterLaunchAction,
             s.ModSourcePreference,
             s.ModMirrorUrl,
-            s.CurseForgeApiKey);
+            s.CurseForgeApiKey,
+            s.AutoCheckUpdates,
+            s.UpdateChannel);
 
         s.MemoryAllocationMode = IsManualMemory ? MemoryAllocationMode.Manual : MemoryAllocationMode.Automatic;
         s.MaxMemoryMb = MemoryAllocator.Clamp(MaxMemoryMb);
@@ -529,6 +560,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
         s.ModSourcePreference = (ModSourcePreference)Math.Clamp(ModSourcePreferenceIndex, 0, 2);
         s.ModMirrorUrl = NullIfBlank(ModMirrorUrl);
         s.CurseForgeApiKey = NullIfBlank(CurseForgeApiKey);
+        s.AutoCheckUpdates = AutoCheckUpdates;
+        s.UpdateChannel = (UpdateChannel)Math.Clamp(UpdateChannelIndex, 0, 2);
 
         try
         {
@@ -565,6 +598,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.ModSourcePreference = previous.ModSourcePreference;
             s.ModMirrorUrl = previous.ModMirrorUrl;
             s.CurseForgeApiKey = previous.CurseForgeApiKey;
+            s.AutoCheckUpdates = previous.AutoCheckUpdates;
+            s.UpdateChannel = previous.UpdateChannel;
 
             _logger.LogError(ex, "保存设置失败");
             await _dialogs.ShowMessageAsync("保存失败", ex.Message);

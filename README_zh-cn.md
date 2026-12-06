@@ -12,7 +12,7 @@
 
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![WinUI 3](https://img.shields.io/badge/WinUI-3%20%2F%20Windows%20App%20SDK%201.8-0067C0?logo=windows&logoColor=white)](https://learn.microsoft.com/windows/apps/winui/winui3/)
-[![Version](https://img.shields.io/badge/version-0.1.1--beta-2ea44f)](../../releases)
+[![Version](https://img.shields.io/badge/version-0.2.3--beta-2ea44f)](../../releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%201809%2B-0078D4?logo=windows&logoColor=white)](#-快速开始)
 
 [下载](../../releases) · [功能](#-功能) · [截图](#-截图) · [开发](#-开发) · [当前进度](#-当前进度)
@@ -26,15 +26,15 @@
 ## ✨ 功能
 
 ### 🎮 版本管理
-每个版本可独立选择游戏版本与加载器，互不干扰。MC 文件夹里已有的版本会**自动列出**，不必重新下载。
+支持**多 MC 文件夹**管理（添加、切换、重命名别名、打开、移除 `.minecraft` 目录），每个版本可独立选择游戏版本与加载器，互不干扰。目录里已有的版本会**自动扫描列出**，不必重新下载。
 
-从下载页点一个版本就能直接进入创建流程，把加载器、OptiFine、Fabric API 这些组件一次装好。
+支持按名称/版本/加载器搜索、按加载器筛选、**收藏版本**（自动置顶并在主页快速切换）、**隐藏版本**（通过「显示隐藏版本」查看）以及自定义版本图标。从下载页点一个版本就能直接进入创建流程，把加载器、OptiFine、Fabric API 这些组件一次装好。
 
 | 版本列表 | 创建版本 |
 | :---: | :---: |
 | ![版本](docs/images/instances.png) | ![创建版本](docs/images/instance-create.png) |
 
-### 📦 版本隔离
+### 📦 版本隔离与设置
 对齐 PCL：一个版本文件夹就是一个版本，开启隔离后它同时就是**游戏目录**
 （`.minecraft/versions/<版本id>`），存档、模组与配置都放在里面。
 可以同时放一个 Fabric 版本和一个 Forge 版本而互不冲突。
@@ -46,10 +46,16 @@
 `versions/<id>/.solar/version.json`，跟随版本文件夹一起搬移。没有这个文件的版本
 按**未隔离**处理；`.solar` 目录只在第一次修改版本设置时才生成。
 
-![版本设置](docs/images/instance-settings.png)
+在单个版本的设置页中，还可以快捷打开各子目录、收藏或隐藏版本、单独覆盖 **Java 路径**与**最大内存**、自定义游戏窗口标题、设置**窗口分辨率与全屏**、追加**单版本额外 JVM / 游戏参数**、修改版本 id（同步重命名文件夹与 JSON/jar）、更换版本图标，以及从 **PCL (`PCL\Setup.ini`)** 一键迁移收藏、版本隔离与自定义图标（所有设置修改后自动保存）。
 
-### 🚀 启动与进度
-点启动后，启动按钮展开为底部的进度卡片：步骤条按「解析版本 → 补装依赖 → 安装加载器 → 启动游戏」
+| 版本设置 | 窗口、参数与迁移 |
+| :---: | :---: |
+| ![版本设置](docs/images/instance-settings.png) | ![高级版本设置](docs/images/instance-settings-advanced.png) |
+
+### 🚀 主页、启动与进度
+主页采用 **Hero 聚焦卡片**与环境摘要布局：顶部提供**微软账户胶囊**（可快速切换多账户），Hero 卡片展示当前版本的图标、上次游玩时间、元信息徽章、快捷操作（设置 / 目录 / Mod）与带搜索的「切换版本」弹窗；下方汇总 **Java 运行时**与**内存分配**卡片，并提供「最近游玩与收藏」快切网格，支持一键启动与心形收藏。
+
+点启动后，底部的 `LaunchDock` 展开为进度卡片：步骤条按「解析版本 → 补装依赖 → 安装加载器 → 启动游戏」
 逐项推进，下载阶段显示当前文件、已完成数量与总体进度。失败原因直接写在卡片里，
 可以重试或取消，不再弹窗挡住细节。一个版本都没有时点启动，卡片会提示先创建版本。
 
@@ -58,9 +64,7 @@
 如果游戏进程提前退出，启动器保持可见并显示错误。
 
 ### ⚙️ 设置
-设置页集中管理游戏目录、新建版本的隔离默认值、Java 路径、下载源与「游戏启动后」行为。
-有未保存的修改时离开页面会询问「保存 / 不保存 / 取消」，底部「重置」可把所有项恢复默认值，
-保存后生效。
+设置页遵循 Windows 11 WinUI 3 设置卡片规范，集中管理内存分配模式、下载线程数、「游戏启动后」行为、新建版本的隔离默认值、**游戏语言**（首次启动写入 `options.txt`）、当前 MC 文件夹、**全局额外 JVM / 游戏参数**、Java 路径以及 Minecraft / Mod 下载源。底部固定操作栏在有未保存修改时给出提示，离开页面会询问「保存 / 不保存 / 取消」，「重置」可把所有项恢复默认值并保存后生效。
 
 ### ⬇️ 下载
 版本列表来自 Mojang 官方清单，支持按版本号搜索，按版本类型（正式版 / 快照 / 预发布版 / 远古 Beta / Alpha）与发布年份筛选，选中即可创建版本。
@@ -88,6 +92,16 @@ Minecraft 版本与加载器，安装时创建一个隔离的版本文件夹，�
 | :---: | :---: |
 | ![Mod](docs/images/mod-download.png) | ![Mod 详情](docs/images/mod-detail.png) |
 
+| 安装对话框 | 光影 |
+| :---: | :---: |
+| ![安装对话框](docs/images/addon-install-dialog.png) | ![光影](docs/images/shader-download.png) |
+
+| 整合包 | 资源包 |
+| :---: | :---: |
+| ![整合包](docs/images/modpack-download.png) | ![资源包](docs/images/resourcepack-download.png) |
+
+![数据包](docs/images/datapack-download.png)
+
 ### 🧩 模组加载器
 支持 **Fabric / Quilt / Forge / NeoForge** 四大加载器，以及 **OptiFine**、**LiteLoader**、**Fabric API**、**OptiFabric** 等附加组件。
 
@@ -106,17 +120,18 @@ Forge / NeoForge 的 installer 不是简单解压：它要跑若干 processor（
 加载器在**创建版本时**就装好；只有中途失败或取消留下的版本，才会在首次启动时补装。
 
 ### 🗂️ 内容管理
-「管理」下直接读写 MC 文件夹根下的内容目录（暂不按版本区分，按版本管理留作后续）：
+「管理」顶部提供统一的分区栏（**版本 / Mods / 资源包 / 光影 / 存档**），通过当前版本快速切换条选定版本后，直接读写该版本实际使用的游戏目录（开启隔离时读写版本目录，未隔离时读写 MC 文件夹根下的共享目录并给出提醒）：
 
 | 子项 | 内容 |
 | --- | --- |
-| **版本** | 创建 / 重命名 / 删除版本，进入单个版本的设置 |
-| **Mods** | `mods` 目录里的 jar |
+| **版本** | 多 MC 文件夹切换、创建 / 重命名 / 收藏 / 隐藏 / 删除版本，进入版本设置 |
+| **Mods** | `mods` 目录里的 jar（支持启用 / 禁用切换） |
 | **资源包** | `resourcepacks` 目录里的 zip 或解压后的文件夹 |
 | **光影** | `shaderpacks` 目录里的 zip 或解压后的文件夹 |
+| **存档** | `saves` 目录里的世界存档文件夹 |
 
-不维护额外索引 —— 手动往里放文件，刷新就能看到。页面里可以导入文件 / 文件夹、
-在资源管理器中定位、删除。
+不维护额外索引 —— 手动往里放文件，刷新就能看到。页面里支持按名称筛选、导入文件 / 文件夹、
+在资源管理器中定位、启用 / 禁用 Mod 与删除条目。
 
 ![Mods](docs/images/mods.png)
 
@@ -155,9 +170,11 @@ Microsoft OAuth 刷新令牌由 MSAL 经 Windows DPAPI 加密存在 `%APPDATA%\S
 
 ## 🖼️ 截图
 
-| 设置 | 账户 |
+| 设置 | Java 与下载源 |
 | :---: | :---: |
-| ![设置](docs/images/settings.png) | ![账户](docs/images/accounts.png) |
+| ![设置](docs/images/settings.png) | ![Java 与下载源](docs/images/settings-sources.png) |
+
+![账户](docs/images/accounts.png)
 
 > 界面遵循 WinUI 3 官方规范：标题栏用 `TitleBar` 控件，导航用 `NavigationView`，
 > 颜色全部取自 `ThemeResource`（自动适配浅色 / 深色 / 高对比度），窗口材质为 `MicaBackdrop`。
@@ -177,7 +194,7 @@ Microsoft OAuth 刷新令牌由 MSAL 经 Windows DPAPI 加密存在 `%APPDATA%\S
 | 整合包 | 解析 `.mrpack` / CurseForge manifest，创建隔离版本并下载整包 |
 | Markdown | 详情正文只用到极简解析器（标题 / 粗体 / 列表 / 链接） |
 | 登录 | CmlLib.Core.Auth.Microsoft（OAuth 设备码 + MSAL.NET） |
-| 测试 | xUnit（`tests/Solar.Core.Tests`），390 个测试 |
+| 测试 | xUnit（`tests/Solar.Core.Tests`），528 个测试 |
 
 ```
 src/
@@ -188,7 +205,7 @@ src/
     Models/              Mojang 版本 JSON 模型、rules 求值
     Minecraft/           版本清单下载与缓存、版本 JSON 解析与 inheritsFrom 合并
     Versions/            版本模型、仓库、扫描与创建流程
-    Content/             版本游戏目录里的 Mods / 资源包 / 光影 读写
+    Content/             版本游戏目录里的 Mods / 资源包 / 光影 / 存档 读写
     Mods/                在线内容目录（Modrinth / CurseForge）、依赖解析、文件下载与安装
     Modpacks/            整合包解析（mrpack / CurseForge manifest）与整包安装
     Loaders/             Fabric / Quilt / Forge / NeoForge 安装
@@ -289,6 +306,15 @@ dotnet run --project src/Solar.App
 
 ## 🆕 更新日志
 
+### 0.2.3-beta
+
+- 主页重设计：新增顶部账户胶囊与快切弹窗、Hero 聚焦卡片（图标、上次游玩时间、元信息徽章、快捷操作与带搜索的版本切换弹窗）、Java/内存环境摘要卡片及「最近游玩与收藏」快切网格
+- 新增多 MC 文件夹管理：可在「管理 → 版本」添加、切换、重命名别名、打开或移除多个 `.minecraft` 目录
+- 内容管理升级为按版本管理：顶部分区栏新增「存档」管理，Mods 支持启用 / 禁用切换（`.jar` / `.jar.disabled`），带当前版本快速切换条与共享目录提醒
+- 版本管理与设置增强：支持版本收藏（置顶）、隐藏版本与筛选、自定义版本图标、版本 id 重命名，以及从 `PCL\Setup.ini` 迁移收藏、隔离与图标设置
+- 启动参数与运行选项完善：支持单版本与全局额外 JVM / 游戏参数、窗口分辨率与全屏模式、游戏语言（`options.txt`）设置，以及按 WinUI 3 规范重设计的设置页与版本设置页
+- 构建与打包支持 `scripts/release.ps1 -SingleFile` 单文件自包含发布
+
 ### 0.1.1-beta
 
 - 启动按钮展开为底部进度卡片：分阶段步骤条、当前文件与总体进度、取消与失败重试
@@ -369,8 +395,10 @@ dotnet run --project tools/Solar.ModProbe -- modpack curseforge 396246 1.21.4
 - [x] 模组加载器安装（Fabric / Quilt / Forge / NeoForge）
 - [x] OptiFine / LiteLoader / Fabric API / OptiFabric 附加组件
 - [x] 版本隔离（版本文件夹作为游戏目录，可把共享内容复制过来）
-- [x] 「管理」下的 Mods / 资源包 / 光影 列表、导入、删除
+- [x] 多 MC 文件夹管理、版本收藏 / 隐藏、自定义版本图标与从 PCL 迁移设置
+- [x] 按版本管理内容（「管理」下的版本 / Mods / 资源包 / 光影 / 存档 列表、导入、定位、删除与 Mod 启用/禁用）
 - [x] 内存分配：自动按物理内存 / 可用内存 / 模组数量计算，或手动用滑条指定
+- [x] 游戏启动选项：单版本 / 全局额外启动参数、窗口分辨率与全屏、自定义游戏标题与游戏语言
 - [x] 游戏目录版本扫描与一键导入
 - [x] 下载页选版本 → 一次装完加载器与附加组件
 - [x] 在线内容数据层（Modrinth + CurseForge 双源、跨源去重、依赖解析、SHA1 校验安装）
@@ -380,7 +408,7 @@ dotnet run --project tools/Solar.ModProbe -- modpack curseforge 396246 1.21.4
 - [x] 整合包在线下载与安装（解析 `.mrpack` / CurseForge manifest，新建隔离版本，下载全部文件并解压 overrides）
 - [x] 下载页版本筛选（版本类型 + 发布年份）
 - [x] 启动后窗口行为（保持 / 最小化 / 关闭），设置页未保存提示与重置
-- [ ] 已装内容的管理与更新检查（按 SHA1 反查项目、启用/禁用、更新）
+- [ ] 已装内容的管理与更新检查（按 SHA1 反查项目、更新）
 - [ ] 启动器自更新（检查 GitHub Releases，下载并应用更新）
 - [ ] 网络诊断（下载源测速）
 - [ ] 版本导出为整合包

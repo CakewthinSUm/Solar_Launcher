@@ -77,6 +77,28 @@ public sealed class LauncherSettings
     /// </summary>
     public GameLanguage GameLanguage { get; set; } = GameLanguage.ChineseSimplified;
 
+    /// <summary>应用内更新通道：默认自动跟随当前版本是否为预发布版。</summary>
+    public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Auto;
+
+    /// <summary>是否在启动器启动时静默检查更新。</summary>
+    public bool AutoCheckUpdates { get; set; } = true;
+
+    /// <summary>用户选择忽略的更新版本号（不带前导 v），仅跳过自动弹窗/横幅提示，仍可手动检查。</summary>
+    public string? IgnoredUpdateVersion { get; set; }
+
+}
+
+/// <summary>应用内更新的发布通道。</summary>
+public enum UpdateChannel
+{
+    /// <summary>自动跟随：当前为预发布版时包含预发布版，当前为正式版时仅检查正式版。</summary>
+    Auto = 0,
+
+    /// <summary>仅检查正式版（忽略预发布版）。</summary>
+    Stable = 1,
+
+    /// <summary>包含预发布版（Beta / Alpha）。</summary>
+    Prerelease = 2,
 }
 
 /// <summary>游戏启动成功后启动器窗口的处理方式。</summary>

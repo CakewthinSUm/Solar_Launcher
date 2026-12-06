@@ -15,6 +15,7 @@ using Solar.Core.Modpacks;
 using Solar.Core.Mods;
 using Solar.Core.Paths;
 using Solar.Core.Settings;
+using Solar.Core.Updates;
 
 namespace Solar.Core;
 
@@ -73,6 +74,7 @@ public static class SolarServiceCollectionExtensions
 
         AddModServices(services);
         AddAddonServices(services);
+        AddUpdateServices(services);
 
         return services;
     }
@@ -137,11 +139,51 @@ public static class SolarServiceCollectionExtensions
         services.AddHttpClient<ILiteLoaderService, LiteLoaderService>(ConfigureHttpClient);
     }
 
+    private static void AddUpdateServices(IServiceCollection services)
+    {
+        services.AddSingleton(new UpdateOptions());
+        services.AddSingleton(_ => AppRuntimeEnvironment.DetectCurrent());
+
+        services.AddHttpClient(UpdateHttpClientName, ConfigureUpdateHttpClient);
+        services.AddHttpClient(UpdateDownloadHttpClientName, client =>
+        {
+            ConfigureUpdateHttpClient(client);
+            client.Timeout = TimeSpan.FromMinutes(15);
+        });
+
+        services.AddSingleton(sp => new GitHubReleaseClient(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(UpdateHttpClientName),
+            sp.GetRequiredService<UpdateOptions>(),
+            sp.GetRequiredService<ILogger<GitHubReleaseClient>>()));
+
+        services.AddSingleton<IUpdateService>(sp => new UpdateService(
+            sp.GetRequiredService<GitHubReleaseClient>(),
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(UpdateDownloadHttpClientName),
+            sp.GetRequiredService<AppPaths>(),
+            sp.GetRequiredService<ISettingsService>(),
+            sp.GetRequiredService<AppRuntimeEnvironment>(),
+            sp.GetRequiredService<ILogger<UpdateService>>()));
+    }
+
     /// <summary>通用元数据请求客户端。</summary>
     private const string CoreHttpClientName = "core";
 
     /// <summary>模组 API 客户端的名字，与文件下载用的 client 区分开。</summary>
     private const string ModHttpClientName = "mods";
+
+    /// <summary>GitHub Releases API 客户端的名字。</summary>
+    private const string UpdateHttpClientName = "updates-api";
+
+    /// <summary>更新包下载客户端的名字，超时放宽到 15 分钟。</summary>
+    private const string UpdateDownloadHttpClientName = "updates-download";
+
+    private static void ConfigureUpdateHttpClient(HttpClient client)
+    {
+        // GitHub REST API 要求必须带有效的 User-Agent，否则返回 403
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "SolarLauncher/0.2 (+https://github.com/CakewthinSUm/Solar_Launcher)");
+        client.Timeout = TimeSpan.FromSeconds(30);
+    }
 
     private static void ConfigureModHttpClient(HttpClient client)
     {
