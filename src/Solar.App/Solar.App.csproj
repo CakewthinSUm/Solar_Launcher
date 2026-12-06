@@ -65,18 +65,6 @@
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
         <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
       </ResolvedFileToPublish>
-      <!--
-        单文件发布资产名带版本号（如 SolarLauncher-0.2.3-beta-win-x64-singlefile.exe），
-        而应用内更新后会原地重命名为 SolarLauncher.exe。
-        同时打包一份 SolarLauncher.pri，确保改名前后都能被 WinUI 找到。
-      -->
-      <ResolvedFileToPublish
-          Include="$(OutDir)$(AssemblyName).pri"
-          Condition="'$(AssemblyName)' != 'SolarLauncher'">
-        <RelativePath>SolarLauncher.pri</RelativePath>
-        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-      </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
 

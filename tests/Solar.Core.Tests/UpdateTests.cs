@@ -245,7 +245,7 @@ public sealed class UpdateTests : IDisposable
             null);
 
         var staging = singleFileService.PrepareStagingDirectory(update, versionedExe);
-        Assert.True(File.Exists(Path.Combine(staging, "SolarLauncher.exe")));
+        Assert.True(File.Exists(Path.Combine(staging, "SolarLauncher_x64.exe")));
 
         // Zip-slip 防护
         var slipZip = Path.Combine(_root, "slip.zip");
@@ -274,15 +274,20 @@ public sealed class UpdateTests : IDisposable
     [Fact]
     public void UpdateService_BuildApplyScriptHandlesRenameAndPreservesUserData()
     {
+        Assert.Equal("SolarLauncher_x64.exe", UpdateService.GetTargetExecutableName(AppDistributionKind.SingleFile, "win-x64"));
+        Assert.Equal("SolarLauncher_arm64.exe", UpdateService.GetTargetExecutableName(AppDistributionKind.SingleFile, "win-arm64"));
+        Assert.Equal("SolarLauncher.exe", UpdateService.GetTargetExecutableName(AppDistributionKind.PortableDirectory, "win-x64"));
+
         var singleScript = UpdateService.BuildApplyScript(
             stagingDir: @"C:\Data\updates\staging-0.3.0",
             installDir: @"D:\Games\Solar",
             currentProcessPath: @"D:\Games\Solar\SolarLauncher-0.2.3-beta-win-x64-singlefile.exe",
             processId: 1234,
             kind: AppDistributionKind.SingleFile,
+            architectureRid: "win-x64",
             downloadedFilePath: @"C:\Data\updates\SolarLauncher-0.3.0-win-x64-singlefile.exe");
 
-        Assert.Contains("SolarLauncher.exe", singleScript, StringComparison.Ordinal);
+        Assert.Contains("SolarLauncher_x64.exe", singleScript, StringComparison.Ordinal);
         Assert.Contains("Remove-Item -LiteralPath $currentExe", singleScript, StringComparison.Ordinal);
 
         var portableScript = UpdateService.BuildApplyScript(
@@ -291,8 +296,10 @@ public sealed class UpdateTests : IDisposable
             currentProcessPath: @"D:\Games\Solar\SolarLauncher.exe",
             processId: 1234,
             kind: AppDistributionKind.PortableDirectory,
+            architectureRid: "win-x64",
             downloadedFilePath: @"C:\Data\updates\SolarLauncher-0.3.0-win-x64.zip");
 
+        Assert.Contains("SolarLauncher.exe", portableScript, StringComparison.Ordinal);
         Assert.Contains("Copy-WithRetry $_.FullName $dst", portableScript, StringComparison.Ordinal);
         Assert.DoesNotContain(".minecraft", portableScript, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Remove-Item -LiteralPath $installDir", portableScript, StringComparison.OrdinalIgnoreCase);
