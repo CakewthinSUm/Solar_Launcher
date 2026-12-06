@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Solar.App.ViewModels;
-using Solar.Core.Accounts;
 
 namespace Solar.App.Views;
 
@@ -21,7 +20,7 @@ public sealed partial class AccountsPage : PageBase
 
     private void SetActive_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: GameAccount account })
+        if (sender is FrameworkElement { DataContext: AccountListItem account })
         {
             ViewModel.SetActiveCommand.Execute(account);
         }
@@ -29,7 +28,7 @@ public sealed partial class AccountsPage : PageBase
 
     private void Remove_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: GameAccount account })
+        if (sender is FrameworkElement { DataContext: AccountListItem account })
         {
             ViewModel.RemoveCommand.Execute(account);
         }
