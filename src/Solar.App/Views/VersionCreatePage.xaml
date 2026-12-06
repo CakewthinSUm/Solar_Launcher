@@ -16,212 +16,213 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ScrollViewer Grid.Row="0">
-            <StackPanel
-                MaxWidth="1000"
-                HorizontalAlignment="Stretch"
-                Padding="{StaticResource SolarPagePadding}"
-                Spacing="24">
+        <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Disabled">
+            <Grid Padding="{StaticResource SolarPagePadding}">
+                <StackPanel
+                    MaxWidth="1000"
+                    HorizontalAlignment="Stretch"
+                    Spacing="24">
 
-                <!-- 标题（返回统一由 TitleBar 返回键承担，与版本设置 / 模组详情页保持一致） -->
-                <StackPanel Spacing="4">
-                    <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="创建版本" />
-                    <TextBlock
-                        Style="{StaticResource BodyTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="{x:Bind ViewModel.VersionSubtitle, Mode=OneWay}" />
-                </StackPanel>
-
-                <!-- 版本与名称 -->
-                <Border Style="{StaticResource SolarCardStyle}">
-                    <StackPanel Spacing="12">
-                        <InfoBar
-                            IsClosable="False"
-                            IsOpen="{x:Bind ViewModel.HasNameConflict, Mode=OneWay}"
-                            Message="名称已存在"
-                            Severity="Error" />
-
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="1*" />
-                                <ColumnDefinition Width="2*" />
-                            </Grid.ColumnDefinitions>
-
-                            <ComboBox
-                                Grid.Column="0"
-                                HorizontalAlignment="Stretch"
-                                Header="游戏版本"
-                                DisplayMemberPath="Id"
-                                ItemsSource="{x:Bind ViewModel.Versions, Mode=OneWay}"
-                                SelectedItem="{x:Bind ViewModel.SelectedVersion, Mode=TwoWay}" />
-
-                            <!--
-                                标题单独画：TextBox 自己的边框会被焦点状态覆盖，
-                                重名时叠一层红框，输入过程中也能看到。
-                            -->
-                            <StackPanel Grid.Column="1" Spacing="8">
-                                <TextBlock
-                                    Style="{StaticResource BodyTextBlockStyle}"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Text="版本名称" />
-                                <Grid>
-                                    <TextBox
-                                        AutomationProperties.Name="版本名称"
-                                        PlaceholderText="留空则按所选组件自动命名"
-                                        Text="{x:Bind ViewModel.VersionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                    <Border
-                                        BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
-                                        BorderThickness="2"
-                                        CornerRadius="{StaticResource ControlCornerRadius}"
-                                        IsHitTestVisible="False"
-                                        Visibility="{x:Bind ViewModel.HasNameConflict, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                </Grid>
-                            </StackPanel>
-                        </Grid>
-
+                    <!-- 标题（返回统一由 TitleBar 返回键承担，与版本设置 / 模组详情页保持一致） -->
+                    <StackPanel Spacing="4">
+                        <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="创建版本" />
                         <TextBlock
-                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Style="{StaticResource BodyTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="加载器与附加组件会在这里一次装好，完成后即可直接启动。"
-                            TextWrapping="Wrap" />
+                            Text="{x:Bind ViewModel.VersionSubtitle, Mode=OneWay}" />
                     </StackPanel>
-                </Border>
 
-                <!-- 组件卡片：遵循 Windows 11 设置卡片 4epx 紧间距 -->
-                <StackPanel Spacing="4">
-                    <TextBlock
-                        Margin="0,0,0,6"
-                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="组件" />
+                    <!-- 版本与名称 -->
+                    <Border Style="{StaticResource SolarCardStyle}">
+                        <StackPanel Spacing="12">
+                            <InfoBar
+                                IsClosable="False"
+                                IsOpen="{x:Bind ViewModel.HasNameConflict, Mode=OneWay}"
+                                Message="名称已存在"
+                                Severity="Error" />
 
-                    <ItemsControl ItemsSource="{x:Bind ViewModel.Cards, Mode=OneWay}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:ComponentCardViewModel">
-                                <Expander
-                                    Margin="0,0,0,4"
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1*" />
+                                    <ColumnDefinition Width="2*" />
+                                </Grid.ColumnDefinitions>
+
+                                <ComboBox
+                                    Grid.Column="0"
                                     HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Stretch"
-                                    IsEnabled="{x:Bind IsEnabled, Mode=OneWay}">
-                                    <Expander.Header>
-                                        <Grid ColumnSpacing="12">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="160" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
+                                    Header="游戏版本"
+                                    DisplayMemberPath="Id"
+                                    ItemsSource="{x:Bind ViewModel.Versions, Mode=OneWay}"
+                                    SelectedItem="{x:Bind ViewModel.SelectedVersion, Mode=TwoWay}" />
 
-                                            <TextBlock
-                                                Grid.Column="0"
-                                                VerticalAlignment="Center"
-                                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                Text="{x:Bind Title}" />
+                                <!--
+                                    标题单独画：TextBox 自己的边框会被焦点状态覆盖，
+                                    重名时叠一层红框，输入过程中也能看到。
+                                -->
+                                <StackPanel Grid.Column="1" Spacing="8">
+                                    <TextBlock
+                                        Style="{StaticResource BodyTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="版本名称" />
+                                    <Grid>
+                                        <TextBox
+                                            AutomationProperties.Name="版本名称"
+                                            PlaceholderText="留空则按所选组件自动命名"
+                                            Text="{x:Bind ViewModel.VersionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        <Border
+                                            BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
+                                            BorderThickness="2"
+                                            CornerRadius="{StaticResource ControlCornerRadius}"
+                                            IsHitTestVisible="False"
+                                            Visibility="{x:Bind ViewModel.HasNameConflict, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Grid>
 
-                                            <TextBlock
-                                                Grid.Column="1"
-                                                VerticalAlignment="Center"
-                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                Text="{x:Bind SelectedText, Mode=OneWay}"
-                                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="加载器与附加组件会在这里一次装好，完成后即可直接启动。"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
 
+                    <!-- 组件卡片：遵循 Windows 11 设置卡片 4epx 紧间距 -->
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            Margin="0,0,0,6"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="组件" />
+
+                        <ItemsControl ItemsSource="{x:Bind ViewModel.Cards, Mode=OneWay}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ComponentCardViewModel">
+                                    <Expander
+                                        Margin="0,0,0,4"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        IsEnabled="{x:Bind IsEnabled, Mode=OneWay}">
+                                        <Expander.Header>
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <TextBlock
+                                                    Grid.Column="0"
+                                                    VerticalAlignment="Center"
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    Text="{x:Bind Title}" />
+
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{x:Bind SelectedText, Mode=OneWay}"
+                                                    TextTrimming="CharacterEllipsis" />
+
+                                                <TextBlock
+                                                    Grid.Column="2"
+                                                    VerticalAlignment="Center"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{x:Bind UnavailableReason, Mode=OneWay}" />
+                                            </Grid>
+                                        </Expander.Header>
+
+                                        <StackPanel Spacing="8">
                                             <TextBlock
-                                                Grid.Column="2"
-                                                VerticalAlignment="Center"
                                                 Style="{StaticResource CaptionTextBlockStyle}"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                Text="{x:Bind UnavailableReason, Mode=OneWay}" />
-                                        </Grid>
-                                    </Expander.Header>
+                                                Text="{x:Bind Description}"
+                                                TextWrapping="Wrap" />
 
-                                    <StackPanel Spacing="8">
-                                        <TextBlock
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="{x:Bind Description}"
-                                            TextWrapping="Wrap" />
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
 
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
+                                                <ComboBox
+                                                    Grid.Column="0"
+                                                    HorizontalAlignment="Stretch"
+                                                    ItemsSource="{x:Bind Options}"
+                                                    PlaceholderText="选择一个版本"
+                                                    SelectedItem="{x:Bind Selected, Mode=TwoWay}" />
 
-                                            <ComboBox
-                                                Grid.Column="0"
-                                                HorizontalAlignment="Stretch"
-                                                ItemsSource="{x:Bind Options}"
-                                                PlaceholderText="选择一个版本"
-                                                SelectedItem="{x:Bind Selected, Mode=TwoWay}" />
+                                                <Button
+                                                    Grid.Column="1"
+                                                    Click="ClearCard_Click"
+                                                    Content="清除"
+                                                    IsEnabled="{x:Bind HasSelection, Mode=OneWay}" />
 
-                                            <Button
-                                                Grid.Column="1"
-                                                Click="ClearCard_Click"
-                                                Content="清除"
-                                                IsEnabled="{x:Bind HasSelection, Mode=OneWay}" />
+                                                <ProgressRing
+                                                    Grid.Column="2"
+                                                    Width="20"
+                                                    Height="20"
+                                                    IsActive="{x:Bind IsLoading, Mode=OneWay}" />
+                                            </Grid>
 
-                                            <ProgressRing
-                                                Grid.Column="2"
-                                                Width="20"
-                                                Height="20"
-                                                IsActive="{x:Bind IsLoading, Mode=OneWay}" />
-                                        </Grid>
-
-                                        <TextBlock
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                                            Text="{x:Bind LoadError, Mode=OneWay}"
-                                            TextWrapping="Wrap"
-                                            Visibility="{x:Bind LoadError, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
-                                    </StackPanel>
-                                </Expander>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-
-                <!-- 提示 -->
-                <InfoBar
-                    IsClosable="False"
-                    IsOpen="{x:Bind ViewModel.HasWarningTip, Mode=OneWay}"
-                    Message="{x:Bind ViewModel.WarningTip, Mode=OneWay}"
-                    Severity="Warning" />
-
-                <InfoBar
-                    IsClosable="False"
-                    IsOpen="{x:Bind ViewModel.HasInfoTip, Mode=OneWay}"
-                    Message="{x:Bind ViewModel.InfoTip, Mode=OneWay}"
-                    Severity="Informational" />
-
-                <!-- 版本隔离 -->
-                <Border Style="{StaticResource SolarCardStyle}">
-                    <StackPanel Spacing="8">
-                        <ToggleSwitch
-                            Header="版本隔离"
-                            IsOn="{x:Bind ViewModel.VersionIsolation, Mode=TwoWay}"
-                            OffContent="关"
-                            OnContent="开"
-                            Toggled="Isolation_Toggled" />
-
-                        <TextBlock
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="{x:Bind ViewModel.IsolationHint, Mode=OneWay}"
-                            TextWrapping="Wrap" />
+                                            <TextBlock
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                Text="{x:Bind LoadError, Mode=OneWay}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind LoadError, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
+                                        </StackPanel>
+                                    </Expander>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
-                </Border>
 
-                <InfoBar
-                    IsClosable="False"
-                    IsOpen="{x:Bind ViewModel.HasErrorMessage, Mode=OneWay}"
-                    Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                    Severity="Error" />
+                    <!-- 提示 -->
+                    <InfoBar
+                        IsClosable="False"
+                        IsOpen="{x:Bind ViewModel.HasWarningTip, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.WarningTip, Mode=OneWay}"
+                        Severity="Warning" />
 
-                <InfoBar
-                    IsClosable="True"
-                    IsOpen="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
-                    Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                    Severity="Success" />
-            </StackPanel>
+                    <InfoBar
+                        IsClosable="False"
+                        IsOpen="{x:Bind ViewModel.HasInfoTip, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.InfoTip, Mode=OneWay}"
+                        Severity="Informational" />
+
+                    <!-- 版本隔离 -->
+                    <Border Style="{StaticResource SolarCardStyle}">
+                        <StackPanel Spacing="8">
+                            <ToggleSwitch
+                                Header="版本隔离"
+                                IsOn="{x:Bind ViewModel.VersionIsolation, Mode=TwoWay}"
+                                OffContent="关"
+                                OnContent="开"
+                                Toggled="Isolation_Toggled" />
+
+                            <TextBlock
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="{x:Bind ViewModel.IsolationHint, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <InfoBar
+                        IsClosable="False"
+                        IsOpen="{x:Bind ViewModel.HasErrorMessage, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                        Severity="Error" />
+
+                    <InfoBar
+                        IsClosable="True"
+                        IsOpen="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                        Severity="Success" />
+                </StackPanel>
+            </Grid>
         </ScrollViewer>
 
         <!-- 底部固定操作栏：带独立背景表面与顶部分割线，不再漂浮遮挡组件卡片 -->
