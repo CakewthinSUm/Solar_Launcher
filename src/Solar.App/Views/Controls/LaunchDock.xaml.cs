@@ -1,30 +1,37 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Hosting;
 using Solar.App.ViewModels;
 using Windows.UI.ViewManagement;
 
 namespace Solar.App.Views.Controls;
 
 /// <summary>
-/// 把右下角的启动按钮和底部进度卡片封装在一起：空闲是按钮，启动时展开成通栏卡片。
-/// 形变动画在 code-behind 里完成，支持减少动态效果和窗口重排。
+/// 把右下角的启动按钮和底部进度卡片封装在一起：空闲是按钮，启动时通过 Composition 动画展开成通栏卡片。
+/// 全程在合成线程裁剪与淡变，无布局重排，并支持在动画途中无缝反向打断。
 /// </summary>
 public sealed partial class LaunchDock : UserControl
 {
     private enum MorphState { Idle, Opening, Open, Closing }
 
+    private const double CompactStepperBreakpoint = 580;
+
     public static readonly DependencyProperty ViewModelProperty = DependencyProperty.Register(
         nameof(ViewModel), typeof(HomeViewModel), typeof(LaunchDock),
         new PropertyMetadata(null, OnViewModelChanged));
 
-    private Storyboard? _morph;
     private MorphState _state = MorphState.Idle;
+    private int _morphGeneration;
     private bool _isLoaded;
-    private RectangleGeometry? _clipGeometry;
+    private bool _isCompactStepper;
     private HomeViewModel? _subscribed;
+    private INotifyCollectionChanged? _subscribedStages;
+    private CompositionRoundedRectangleGeometry? _clipGeometry;
+    private CompositionGeometricClip? _geometricClip;
 
     public LaunchDock()
     {
@@ -42,11 +49,8 @@ public sealed partial class LaunchDock : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
-        if (_subscribed is null && ViewModel is { } vm)
-        {
-            _subscribed = vm;
-            _subscribed.PropertyChanged += OnViewModelPropertyChanged;
-        }
+        AttachViewModel(ViewModel);
+        UpdateCompactStepper(DockRoot.ActualWidth);
 
         if (ViewModel?.IsLaunchCardOpen == true)
         {
@@ -61,33 +65,19 @@ public sealed partial class LaunchDock : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = false;
-        StopMorph();
-
-        if (_subscribed is { } vm)
-        {
-            vm.PropertyChanged -= OnViewModelPropertyChanged;
-            _subscribed = null;
-        }
+        _morphGeneration++;
+        DetachViewModel();
     }
 
     private static void OnViewModelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var dock = (LaunchDock)d;
-
-        if (dock._subscribed is { } oldVm)
+        if (dock._isLoaded)
         {
-            oldVm.PropertyChanged -= dock.OnViewModelPropertyChanged;
-        }
+            dock.AttachViewModel(e.NewValue as HomeViewModel);
+            dock.ApplyCompactStepperToStages();
 
-        dock._subscribed = e.NewValue as HomeViewModel;
-        if (dock._subscribed is { } vm)
-        {
-            vm.PropertyChanged += dock.OnViewModelPropertyChanged;
-        }
-
-        if (dock._isLoaded && dock.ViewModel is { } viewModel)
-        {
-            if (viewModel.IsLaunchCardOpen)
+            if (dock.ViewModel?.IsLaunchCardOpen == true)
             {
                 dock.Open();
             }
@@ -96,6 +86,44 @@ public sealed partial class LaunchDock : UserControl
                 dock.Close();
             }
         }
+    }
+
+    private void AttachViewModel(HomeViewModel? viewModel)
+    {
+        if (ReferenceEquals(_subscribed, viewModel))
+        {
+            return;
+        }
+
+        DetachViewModel();
+
+        _subscribed = viewModel;
+        if (_subscribed is not null)
+        {
+            _subscribed.PropertyChanged += OnViewModelPropertyChanged;
+            _subscribedStages = _subscribed.LaunchStages;
+            _subscribedStages.CollectionChanged += OnLaunchStagesCollectionChanged;
+        }
+    }
+
+    private void DetachViewModel()
+    {
+        if (_subscribedStages is not null)
+        {
+            _subscribedStages.CollectionChanged -= OnLaunchStagesCollectionChanged;
+            _subscribedStages = null;
+        }
+
+        if (_subscribed is not null)
+        {
+            _subscribed.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribed = null;
+        }
+    }
+
+    private void OnLaunchStagesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        ApplyCompactStepperToStages();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -122,53 +150,10 @@ public sealed partial class LaunchDock : UserControl
 
     private void Open()
     {
-        if (!_isLoaded || DockRoot.ActualWidth <= 0 || _state == MorphState.Open)
+        if (!_isLoaded || DockRoot.ActualWidth <= 0 || _state is MorphState.Open or MorphState.Opening)
         {
             return;
         }
-
-        // 收起动画进行到一半又要展开：先落到空闲态，再从头量尺寸
-        if (_state == MorphState.Closing)
-        {
-            ApplyIdleState();
-        }
-
-        StopMorph();
-        _state = MorphState.Opening;
-
-        // 量出空闲状态下按钮的尺寸
-        var buttonWidth = LaunchButton.ActualWidth > 0 ? LaunchButton.ActualWidth : 180;
-        var buttonHeight = LaunchButton.ActualHeight > 0 ? LaunchButton.ActualHeight : 40;
-        var targetWidth = DockRoot.ActualWidth;
-
-        // 内容按展开后的最终宽度固定：ApplyOpenState 里 Surface 的内宽要扣掉边框，
-        // 用同样的宽度量，卡片落位时内容不会被重新测量——进度条的不确定动画
-        // 一旦被重新测量就会从头播放，展开完成时看起来像刷新了一次。
-        var contentWidth = Math.Max(
-            targetWidth - Surface.BorderThickness.Left - Surface.BorderThickness.Right,
-            0);
-
-        // 固定内容尺寸后再展开，避免每帧重排文字
-        Surface.Opacity = 1;
-        CardContent.Visibility = Visibility.Visible;
-        CardContent.Opacity = 0;
-        CardContent.IsHitTestVisible = false;
-        CardContent.Width = contentWidth;
-        CardContent.Height = double.NaN;
-        CardContent.HorizontalAlignment = HorizontalAlignment.Right;
-        CardContent.VerticalAlignment = VerticalAlignment.Bottom;
-        CardContent.Measure(new Windows.Foundation.Size(contentWidth, double.PositiveInfinity));
-        var targetHeight = Math.Max(CardContent.DesiredSize.Height, buttonHeight);
-
-        CardContent.Width = contentWidth;
-        CardContent.Height = targetHeight;
-        Surface.Width = buttonWidth;
-        Surface.Height = buttonHeight;
-        Surface.HorizontalAlignment = HorizontalAlignment.Right;
-        Surface.VerticalAlignment = VerticalAlignment.Bottom;
-        DockRoot.UpdateLayout();
-
-        EnsureClip();
 
         if (!AnimationsEnabled())
         {
@@ -176,63 +161,81 @@ public sealed partial class LaunchDock : UserControl
             return;
         }
 
-        var duration = new Duration(TimeSpan.FromMilliseconds(280));
-        var widthAnim = new DoubleAnimation
-        {
-            From = buttonWidth,
-            To = targetWidth,
-            Duration = duration,
-            EnableDependentAnimation = true,
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        };
-        var heightAnim = new DoubleAnimation
-        {
-            From = buttonHeight,
-            To = targetHeight,
-            Duration = duration,
-            EnableDependentAnimation = true,
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        };
-        var buttonFadeAnim = new DoubleAnimation
-        {
-            From = 1,
-            To = 0,
-            Duration = new Duration(TimeSpan.FromMilliseconds(120)),
-        };
-        var contentFadeAnim = new DoubleAnimation
-        {
-            From = 0,
-            To = 1,
-            BeginTime = TimeSpan.FromMilliseconds(80),
-            Duration = duration,
-        };
+        var prevState = _state;
+        _state = MorphState.Opening;
+        var generation = ++_morphGeneration;
 
-        Storyboard.SetTarget(widthAnim, Surface);
-        Storyboard.SetTargetProperty(widthAnim, "Width");
-        Storyboard.SetTarget(heightAnim, Surface);
-        Storyboard.SetTargetProperty(heightAnim, "Height");
-        Storyboard.SetTarget(buttonFadeAnim, LaunchButton);
-        Storyboard.SetTargetProperty(buttonFadeAnim, "Opacity");
-        Storyboard.SetTarget(contentFadeAnim, CardContent);
-        Storyboard.SetTargetProperty(contentFadeAnim, "Opacity");
+        Surface.Visibility = Visibility.Visible;
+        Surface.IsHitTestVisible = false;
+        CardContent.Visibility = Visibility.Visible;
+        CardContent.IsHitTestVisible = false;
+        LaunchButton.Visibility = Visibility.Visible;
+        LaunchButton.IsHitTestVisible = false;
+        DockRoot.UpdateLayout();
 
-        var storyboard = new Storyboard();
-        storyboard.Children.Add(widthAnim);
-        storyboard.Children.Add(heightAnim);
-        storyboard.Children.Add(buttonFadeAnim);
-        storyboard.Children.Add(contentFadeAnim);
-        storyboard.Completed += OnOpenCompleted;
+        var buttonWidth = (float)(LaunchButton.ActualWidth > 0 ? LaunchButton.ActualWidth : 180);
+        var buttonHeight = (float)(LaunchButton.ActualHeight > 0 ? LaunchButton.ActualHeight : 40);
+        var surfaceWidth = (float)(Surface.ActualWidth > 0 ? Surface.ActualWidth : DockRoot.ActualWidth);
+        var surfaceHeight = (float)Math.Max(Surface.ActualHeight, buttonHeight);
 
-        _morph = storyboard;
-        storyboard.Begin();
-    }
+        var surfaceVisual = ElementCompositionPreview.GetElementVisual(Surface);
+        var contentVisual = ElementCompositionPreview.GetElementVisual(CardContent);
+        var buttonVisual = ElementCompositionPreview.GetElementVisual(LaunchButton);
+        var compositor = surfaceVisual.Compositor;
 
-    private void OnOpenCompleted(object? sender, object e)
-    {
-        if (ReferenceEquals(_morph, sender) && _state == MorphState.Opening)
+        if (prevState != MorphState.Closing || _clipGeometry is null || _geometricClip is null)
         {
-            ApplyOpenState();
+            _clipGeometry = compositor.CreateRoundedRectangleGeometry();
+            _clipGeometry.CornerRadius = new Vector2(4f, 4f);
+            _clipGeometry.Size = new Vector2(buttonWidth, buttonHeight);
+            _clipGeometry.Offset = new Vector2(
+                Math.Max(0f, surfaceWidth - buttonWidth),
+                Math.Max(0f, surfaceHeight - buttonHeight));
+
+            _geometricClip = compositor.CreateGeometricClip(_clipGeometry);
+            surfaceVisual.Clip = _geometricClip;
+            surfaceVisual.Opacity = 0f;
+            contentVisual.Opacity = 0f;
+            buttonVisual.Opacity = 1f;
         }
+
+        var easeOut = compositor.CreateCubicBezierEasingFunction(
+            new Vector2(0.1f, 0.9f),
+            new Vector2(0.2f, 1.0f));
+
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+
+        StartVector2Animation(
+            compositor, _clipGeometry, "Size",
+            new Vector2(surfaceWidth, surfaceHeight),
+            TimeSpan.FromMilliseconds(280), TimeSpan.Zero, easeOut);
+        StartVector2Animation(
+            compositor, _clipGeometry, "Offset",
+            Vector2.Zero,
+            TimeSpan.FromMilliseconds(280), TimeSpan.Zero, easeOut);
+        StartVector2Animation(
+            compositor, _clipGeometry, "CornerRadius",
+            new Vector2(8f, 8f),
+            TimeSpan.FromMilliseconds(280), TimeSpan.Zero, easeOut);
+
+        StartScalarAnimation(
+            compositor, surfaceVisual, "Opacity",
+            1f, TimeSpan.FromMilliseconds(70), TimeSpan.Zero, easeOut);
+        StartScalarAnimation(
+            compositor, buttonVisual, "Opacity",
+            0f, TimeSpan.FromMilliseconds(100), TimeSpan.Zero, easeOut);
+        StartScalarAnimation(
+            compositor, contentVisual, "Opacity",
+            1f, TimeSpan.FromMilliseconds(180), TimeSpan.FromMilliseconds(60), easeOut);
+
+        batch.Completed += (_, _) =>
+        {
+            if (generation == _morphGeneration && _state == MorphState.Opening)
+            {
+                ApplyOpenState();
+            }
+        };
+        batch.End();
     }
 
     private void Close()
@@ -243,40 +246,10 @@ public sealed partial class LaunchDock : UserControl
             return;
         }
 
-        if (_state == MorphState.Idle)
+        if (_state is MorphState.Idle or MorphState.Closing)
         {
             return;
         }
-
-        // 展开到一半就要收起：先落到展开态，保证起点尺寸稳定
-        if (_state == MorphState.Opening)
-        {
-            ApplyOpenState();
-        }
-
-        StopMorph();
-        _state = MorphState.Closing;
-
-        var startWidth = Surface.ActualWidth;
-        var startHeight = Surface.ActualHeight;
-        var contentWidth = CardContent.ActualWidth > 0 ? CardContent.ActualWidth : startWidth;
-        var contentHeight = CardContent.ActualHeight > 0 ? CardContent.ActualHeight : startHeight;
-
-        CardContent.Visibility = Visibility.Visible;
-        CardContent.Width = contentWidth;
-        CardContent.Height = contentHeight;
-        CardContent.HorizontalAlignment = HorizontalAlignment.Right;
-        CardContent.VerticalAlignment = VerticalAlignment.Bottom;
-        Surface.Width = startWidth;
-        Surface.Height = startHeight;
-        Surface.HorizontalAlignment = HorizontalAlignment.Right;
-        Surface.VerticalAlignment = VerticalAlignment.Bottom;
-        LaunchButton.Visibility = Visibility.Visible;
-        LaunchButton.Opacity = 0;
-        DockRoot.UpdateLayout();
-
-        var buttonWidth = LaunchButton.ActualWidth > 0 ? LaunchButton.ActualWidth : 180;
-        var buttonHeight = LaunchButton.ActualHeight > 0 ? LaunchButton.ActualHeight : 40;
 
         if (!AnimationsEnabled())
         {
@@ -284,145 +257,217 @@ public sealed partial class LaunchDock : UserControl
             return;
         }
 
-        EnsureClip();
+        var prevState = _state;
+        _state = MorphState.Closing;
+        var generation = ++_morphGeneration;
 
-        var duration = new Duration(TimeSpan.FromMilliseconds(220));
-        var widthAnim = new DoubleAnimation
-        {
-            From = startWidth,
-            To = buttonWidth,
-            Duration = duration,
-            EnableDependentAnimation = true,
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
-        };
-        var heightAnim = new DoubleAnimation
-        {
-            From = startHeight,
-            To = buttonHeight,
-            Duration = duration,
-            EnableDependentAnimation = true,
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
-        };
-        var contentFadeAnim = new DoubleAnimation
-        {
-            From = 1,
-            To = 0,
-            Duration = duration,
-        };
-        var buttonFadeAnim = new DoubleAnimation
-        {
-            From = 0,
-            To = 1,
-            Duration = duration,
-        };
+        Surface.Visibility = Visibility.Visible;
+        Surface.IsHitTestVisible = false;
+        CardContent.Visibility = Visibility.Visible;
+        CardContent.IsHitTestVisible = false;
+        LaunchButton.Visibility = Visibility.Visible;
+        LaunchButton.IsHitTestVisible = false;
+        DockRoot.UpdateLayout();
 
-        Storyboard.SetTarget(widthAnim, Surface);
-        Storyboard.SetTargetProperty(widthAnim, "Width");
-        Storyboard.SetTarget(heightAnim, Surface);
-        Storyboard.SetTargetProperty(heightAnim, "Height");
-        Storyboard.SetTarget(contentFadeAnim, CardContent);
-        Storyboard.SetTargetProperty(contentFadeAnim, "Opacity");
-        Storyboard.SetTarget(buttonFadeAnim, LaunchButton);
-        Storyboard.SetTargetProperty(buttonFadeAnim, "Opacity");
+        var buttonWidth = (float)(LaunchButton.ActualWidth > 0 ? LaunchButton.ActualWidth : 180);
+        var buttonHeight = (float)(LaunchButton.ActualHeight > 0 ? LaunchButton.ActualHeight : 40);
+        var surfaceWidth = (float)(Surface.ActualWidth > 0 ? Surface.ActualWidth : DockRoot.ActualWidth);
+        var surfaceHeight = (float)Math.Max(Surface.ActualHeight, buttonHeight);
 
-        var storyboard = new Storyboard();
-        storyboard.Children.Add(widthAnim);
-        storyboard.Children.Add(heightAnim);
-        storyboard.Children.Add(contentFadeAnim);
-        storyboard.Children.Add(buttonFadeAnim);
-        storyboard.Completed += OnCloseCompleted;
+        var surfaceVisual = ElementCompositionPreview.GetElementVisual(Surface);
+        var contentVisual = ElementCompositionPreview.GetElementVisual(CardContent);
+        var buttonVisual = ElementCompositionPreview.GetElementVisual(LaunchButton);
+        var compositor = surfaceVisual.Compositor;
 
-        _morph = storyboard;
-        storyboard.Begin();
-    }
-
-    private void OnCloseCompleted(object? sender, object e)
-    {
-        if (ReferenceEquals(_morph, sender) && _state == MorphState.Closing)
+        if (prevState != MorphState.Opening || _clipGeometry is null || _geometricClip is null)
         {
-            ApplyIdleState();
+            _clipGeometry = compositor.CreateRoundedRectangleGeometry();
+            _clipGeometry.CornerRadius = new Vector2(8f, 8f);
+            _clipGeometry.Size = new Vector2(surfaceWidth, surfaceHeight);
+            _clipGeometry.Offset = Vector2.Zero;
+
+            _geometricClip = compositor.CreateGeometricClip(_clipGeometry);
+            surfaceVisual.Clip = _geometricClip;
+            surfaceVisual.Opacity = 1f;
+            contentVisual.Opacity = 1f;
+            buttonVisual.Opacity = 0f;
         }
+
+        var easeIn = compositor.CreateCubicBezierEasingFunction(
+            new Vector2(0.55f, 0.0f),
+            new Vector2(1.0f, 0.45f));
+
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+
+        StartVector2Animation(
+            compositor, _clipGeometry, "Size",
+            new Vector2(buttonWidth, buttonHeight),
+            TimeSpan.FromMilliseconds(220), TimeSpan.Zero, easeIn);
+        StartVector2Animation(
+            compositor, _clipGeometry, "Offset",
+            new Vector2(Math.Max(0f, surfaceWidth - buttonWidth), Math.Max(0f, surfaceHeight - buttonHeight)),
+            TimeSpan.FromMilliseconds(220), TimeSpan.Zero, easeIn);
+        StartVector2Animation(
+            compositor, _clipGeometry, "CornerRadius",
+            new Vector2(4f, 4f),
+            TimeSpan.FromMilliseconds(220), TimeSpan.Zero, easeIn);
+
+        // 内容先快速淡出、按钮再淡入，避免中间帧两套文字叠出重影
+        StartScalarAnimation(
+            compositor, contentVisual, "Opacity",
+            0f, TimeSpan.FromMilliseconds(90), TimeSpan.Zero, easeIn);
+        StartScalarAnimation(
+            compositor, buttonVisual, "Opacity",
+            1f, TimeSpan.FromMilliseconds(120), TimeSpan.FromMilliseconds(100), easeIn);
+        StartScalarAnimation(
+            compositor, surfaceVisual, "Opacity",
+            0f, TimeSpan.FromMilliseconds(80), TimeSpan.FromMilliseconds(140), easeIn);
+
+        batch.Completed += (_, _) =>
+        {
+            if (generation == _morphGeneration && _state == MorphState.Closing)
+            {
+                ApplyIdleState();
+            }
+        };
+        batch.End();
     }
 
     private void ApplyOpenState()
     {
         _state = MorphState.Open;
-        StopMorph();
+        _morphGeneration++;
 
-        _clipGeometry = null;
-        ClipHost.Clip = null;
+        ClearClip();
+
+        var surfaceVisual = ElementCompositionPreview.GetElementVisual(Surface);
+        var contentVisual = ElementCompositionPreview.GetElementVisual(CardContent);
+        var buttonVisual = ElementCompositionPreview.GetElementVisual(LaunchButton);
+        surfaceVisual.StopAnimation("Opacity");
+        contentVisual.StopAnimation("Opacity");
+        buttonVisual.StopAnimation("Opacity");
+        surfaceVisual.Opacity = 1f;
+        contentVisual.Opacity = 1f;
+        buttonVisual.Opacity = 0f;
+
+        Surface.Visibility = Visibility.Visible;
+        Surface.IsHitTestVisible = true;
         CardContent.Visibility = Visibility.Visible;
-        CardContent.Opacity = 1;
-        CardContent.Width = double.NaN;
-        CardContent.Height = double.NaN;
-        CardContent.HorizontalAlignment = HorizontalAlignment.Stretch;
-        CardContent.VerticalAlignment = VerticalAlignment.Stretch;
         CardContent.IsHitTestVisible = true;
-        Surface.Width = double.NaN;
-        Surface.Height = double.NaN;
-        Surface.HorizontalAlignment = HorizontalAlignment.Stretch;
-        Surface.Opacity = 1;
         LaunchButton.Visibility = Visibility.Collapsed;
+        LaunchButton.IsHitTestVisible = false;
     }
 
     private void ApplyIdleState()
     {
         _state = MorphState.Idle;
-        StopMorph();
+        _morphGeneration++;
 
-        _clipGeometry = null;
-        ClipHost.Clip = null;
-        Surface.Width = double.NaN;
-        Surface.Height = double.NaN;
-        Surface.HorizontalAlignment = HorizontalAlignment.Right;
-        Surface.VerticalAlignment = VerticalAlignment.Bottom;
-        Surface.Opacity = 0;
+        ClearClip();
+
+        var surfaceVisual = ElementCompositionPreview.GetElementVisual(Surface);
+        var contentVisual = ElementCompositionPreview.GetElementVisual(CardContent);
+        var buttonVisual = ElementCompositionPreview.GetElementVisual(LaunchButton);
+        surfaceVisual.StopAnimation("Opacity");
+        contentVisual.StopAnimation("Opacity");
+        buttonVisual.StopAnimation("Opacity");
+        surfaceVisual.Opacity = 0f;
+        contentVisual.Opacity = 0f;
+        buttonVisual.Opacity = 1f;
+
+        Surface.Visibility = Visibility.Collapsed;
+        Surface.IsHitTestVisible = false;
         CardContent.Visibility = Visibility.Collapsed;
-        CardContent.Opacity = 0;
-        CardContent.Width = double.NaN;
-        CardContent.Height = double.NaN;
-        CardContent.HorizontalAlignment = HorizontalAlignment.Right;
-        CardContent.VerticalAlignment = VerticalAlignment.Bottom;
+        CardContent.IsHitTestVisible = false;
         LaunchButton.Visibility = Visibility.Visible;
-        LaunchButton.Opacity = 1;
+        LaunchButton.IsHitTestVisible = true;
     }
 
-    private void StopMorph()
+    private void ClearClip()
     {
-        if (_morph is { } storyboard)
-        {
-            _morph = null;
-            storyboard.Stop();
-        }
+        ElementCompositionPreview.GetElementVisual(Surface).Clip = null;
+        _geometricClip?.Dispose();
+        _geometricClip = null;
+        _clipGeometry?.Dispose();
+        _clipGeometry = null;
     }
 
-    private void EnsureClip()
+    private static void StartVector2Animation(
+        Compositor compositor,
+        CompositionObject target,
+        string propertyName,
+        Vector2 toValue,
+        TimeSpan duration,
+        TimeSpan delay,
+        CompositionEasingFunction easing)
     {
-        _clipGeometry ??= new RectangleGeometry();
-        ClipHost.Clip = _clipGeometry;
-        UpdateClip();
+        var anim = compositor.CreateVector2KeyFrameAnimation();
+        anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
+        anim.InsertKeyFrame(1f, toValue, easing);
+        anim.Duration = duration;
+        anim.DelayTime = delay;
+        anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+        target.StartAnimation(propertyName, anim);
     }
 
-    private void UpdateClip()
+    private static void StartScalarAnimation(
+        Compositor compositor,
+        CompositionObject target,
+        string propertyName,
+        float toValue,
+        TimeSpan duration,
+        TimeSpan delay,
+        CompositionEasingFunction easing)
     {
-        if (_clipGeometry is not null)
-        {
-            _clipGeometry.Rect = new Windows.Foundation.Rect(0, 0, ClipHost.ActualWidth, ClipHost.ActualHeight);
-        }
+        var anim = compositor.CreateScalarKeyFrameAnimation();
+        anim.InsertExpressionKeyFrame(0f, "this.StartingValue");
+        anim.InsertKeyFrame(1f, toValue, easing);
+        anim.Duration = duration;
+        anim.DelayTime = delay;
+        anim.StopBehavior = AnimationStopBehavior.SetToFinalValue;
+        target.StartAnimation(propertyName, anim);
     }
-
-    private void ClipHost_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateClip();
 
     private void DockRoot_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        // 窗口在展开过程中改变尺寸：直接落到最终态，避免朝旧宽度继续动。
-        // 只比较宽度：展开动画本身会改变 DockRoot 的高度，不能当成窗口重排。
-        if (_state == MorphState.Opening && e.PreviousSize.Width != e.NewSize.Width)
+        UpdateCompactStepper(e.NewSize.Width);
+
+        if (Math.Abs(e.PreviousSize.Width - e.NewSize.Width) > 0.5)
         {
-            ApplyOpenState();
+            if (_state == MorphState.Opening)
+            {
+                ApplyOpenState();
+            }
+            else if (_state == MorphState.Closing)
+            {
+                ApplyIdleState();
+            }
+        }
+    }
+
+    private void UpdateCompactStepper(double width)
+    {
+        var compact = width > 0 && width < CompactStepperBreakpoint;
+        if (_isCompactStepper == compact)
+        {
+            return;
         }
 
-        UpdateClip();
+        _isCompactStepper = compact;
+        ApplyCompactStepperToStages();
+    }
+
+    private void ApplyCompactStepperToStages()
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        foreach (var stage in ViewModel.LaunchStages)
+        {
+            stage.IsCompact = _isCompactStepper;
+        }
     }
 
     private static bool AnimationsEnabled()

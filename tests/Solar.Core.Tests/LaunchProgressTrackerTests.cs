@@ -296,4 +296,53 @@ public class LaunchProgressTrackerTests
         Assert.Equal(1, tracker.OverallRatio);
         Assert.Null(tracker.ErrorMessage);
     }
+
+    [Fact]
+    public void DeterminateStateFollowsActiveStageProgress()
+    {
+        var tracker = new LaunchProgressTracker(Modded(loaderInstalled: false));
+
+        Report(tracker, LaunchStage.Authenticating);
+        Assert.False(tracker.IsActiveStageDeterminate);
+        Assert.Equal(1, tracker.ActiveStepNumber);
+        Assert.Equal(7, tracker.TotalSteps);
+
+        Report(tracker, LaunchStage.DetectingJava);
+        Report(tracker, LaunchStage.InstallingLoader, "正在下载加载器库");
+        Assert.False(tracker.IsActiveStageDeterminate);
+
+        Report(tracker, LaunchStage.InstallingLoader, "正在执行安装步骤 (1/2)", 0.5);
+        Assert.True(tracker.IsActiveStageDeterminate);
+        Assert.Equal(0.5, tracker.ActiveStageRatio, precision: 6);
+
+        Report(tracker, LaunchStage.ResolvingVersion);
+        Assert.False(tracker.IsActiveStageDeterminate);
+
+        Report(tracker, LaunchStage.Downloading);
+        Assert.False(tracker.IsActiveStageDeterminate);
+
+        tracker.Report(new DownloadProgress(1, 4, 25, 100));
+        Assert.True(tracker.IsActiveStageDeterminate);
+        Assert.Equal(0.25, tracker.ActiveStageRatio, precision: 6);
+
+        Report(tracker, LaunchStage.Starting);
+        Assert.False(tracker.IsActiveStageDeterminate);
+
+        Report(tracker, LaunchStage.WaitingForWindow);
+        Assert.False(tracker.IsActiveStageDeterminate);
+        Assert.Equal(7, tracker.ActiveStepNumber);
+    }
+
+    [Fact]
+    public void FailStoresDetailsAndLogPath()
+    {
+        var tracker = new LaunchProgressTracker(Vanilla());
+
+        Report(tracker, LaunchStage.WaitingForWindow);
+        tracker.Fail("游戏进程已退出（退出码 1）", "  java.lang.RuntimeException  ", "C:\\logs\\game.log");
+
+        Assert.Equal("游戏进程已退出（退出码 1）", tracker.ErrorMessage);
+        Assert.Equal("java.lang.RuntimeException", tracker.ErrorDetails);
+        Assert.Equal("C:\\logs\\game.log", tracker.ErrorLogPath);
+    }
 }
