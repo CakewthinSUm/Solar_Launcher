@@ -14,6 +14,7 @@ using Solar.Core.Memory;
 using Solar.Core.Paths;
 using Solar.Core.Settings;
 using Solar.Core.Versions;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace Solar.App.ViewModels;
 
@@ -100,6 +101,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     private CancellationTokenSource? _autoCollapseCts;
     private LaunchProgressTracker? _tracker;
     private long _lastUiSyncTimestamp;
+    private long _launchStartedTimestamp;
     private IReadOnlyList<JavaRuntime> _detectedJavas = [];
     private string? _activeAccountEmail;
     private bool _suppressSelectionSave;
@@ -167,11 +169,26 @@ public sealed partial class HomeViewModel : ViewModelBase
     private string _launchPercentText = "";
 
     [ObservableProperty]
+    private bool _isProgressIndeterminate = true;
+
+    [ObservableProperty]
+    private double _progressBarValue = 1;
+
+    [ObservableProperty]
+    private string _launchMetricText = "";
+
+    [ObservableProperty]
     private string _launchHeadline = "";
 
     /// <summary>启动时快照的版本描述，避免导航回来时 RefreshAsync 改了选择导致卡片标题变化。</summary>
     [ObservableProperty]
     private string _LaunchingVersionName = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LaunchingVersionHasIcon))]
+    private string? _launchingVersionIconPath;
+
+    public bool LaunchingVersionHasIcon => !string.IsNullOrEmpty(LaunchingVersionIconPath);
 
     [ObservableProperty]
     private string _launchStageMessage = "";
@@ -186,6 +203,30 @@ public sealed partial class HomeViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasLaunchError))]
     private string _launchErrorMessage = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasLaunchErrorDetails))]
+    private string _launchErrorDetails = "";
+
+    public bool HasLaunchErrorDetails => !string.IsNullOrWhiteSpace(LaunchErrorDetails);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasLaunchErrorLogPath))]
+    private string _launchErrorLogPath = "";
+
+    public bool HasLaunchErrorLogPath => !string.IsNullOrWhiteSpace(LaunchErrorLogPath) && File.Exists(LaunchErrorLogPath);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToggleErrorDetailsText))]
+    private bool _isErrorDetailsExpanded;
+
+    public string ToggleErrorDetailsText => IsErrorDetailsExpanded ? "收起详情" : "查看详情";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CopyErrorButtonText))]
+    private bool _isErrorCopied;
+
+    public string CopyErrorButtonText => IsErrorCopied ? "已复制" : "复制错误";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLaunchRunning))]
@@ -865,6 +906,9 @@ public sealed partial class HomeViewModel : ViewModelBase
             }
         });
 
+        using var elapsedCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var elapsedTask = RunLaunchElapsedTimerAsync(tracker, elapsedCts.Token);
+
         try
         {
             var process = await _launchService.LaunchAsync(
@@ -895,12 +939,29 @@ public sealed partial class HomeViewModel : ViewModelBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "启动版本 {Name} 失败", instance.Name);
-            tracker.Fail(ex.Message);
+            if (ex is LaunchException launchEx)
+            {
+                tracker.Fail(launchEx.Summary, launchEx.Details, launchEx.LogPath);
+            }
+            else
+            {
+                tracker.Fail(ex.Message);
+            }
+
             SyncLaunchState(force: true);
             // 错误直接显示在卡片里，不再弹模态框挡住进度详情
         }
         finally
         {
+            elapsedCts.Cancel();
+            try
+            {
+                await elapsedTask;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+
             IsLaunching = false;
             _taskbar.Reset();
             _launchCts?.Dispose();
@@ -1043,6 +1104,90 @@ public sealed partial class HomeViewModel : ViewModelBase
         IsLaunchCardOpen = false;
     }
 
+    [RelayCommand]
+    private void ToggleErrorDetails()
+    {
+        IsErrorDetailsExpanded = !IsErrorDetailsExpanded;
+    }
+
+    [RelayCommand]
+    private void OpenLaunchLog()
+    {
+        if (!HasLaunchErrorLogPath)
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(LaunchErrorLogPath)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "无法打开游戏日志: {Path}", LaunchErrorLogPath);
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyLaunchErrorAsync()
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(LaunchErrorMessage))
+        {
+            parts.Add(LaunchErrorMessage);
+        }
+
+        if (!string.IsNullOrWhiteSpace(LaunchErrorDetails))
+        {
+            parts.Add(LaunchErrorDetails);
+        }
+
+        if (!string.IsNullOrWhiteSpace(LaunchErrorLogPath))
+        {
+            parts.Add($"完整日志：{LaunchErrorLogPath}");
+        }
+
+        if (parts.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(string.Join(Environment.NewLine + Environment.NewLine, parts));
+            Clipboard.SetContent(package);
+
+            IsErrorCopied = true;
+            await Task.Delay(1500);
+            IsErrorCopied = false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "复制启动错误失败");
+        }
+    }
+
+    private async Task RunLaunchElapsedTimerAsync(LaunchProgressTracker tracker, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            if (!IsLaunching || !ReferenceEquals(_tracker, tracker))
+            {
+                break;
+            }
+
+            if (IsProgressIndeterminate)
+            {
+                LaunchMetricText = FormatLaunchMetric(tracker);
+            }
+        }
+    }
+
     private void PrepareLaunchUi(GameVersion instance, LaunchProgressTracker tracker)
     {
         LaunchStages.Clear();
@@ -1051,15 +1196,24 @@ public sealed partial class HomeViewModel : ViewModelBase
             LaunchStages.Add(new LaunchStageItem(tracker.Plan[i], i == tracker.Plan.Count - 1));
         }
 
+        _launchStartedTimestamp = Stopwatch.GetTimestamp();
         LaunchResult = LaunchOutcome.Running;
         LaunchProgress = 0;
         LaunchPercentText = "0%";
+        IsProgressIndeterminate = true;
+        ProgressBarValue = 0;
+        LaunchMetricText = $"步骤 1/{tracker.TotalSteps}";
         LaunchHeadline = "正在启动";
         LaunchingVersionName = $"{instance.Name} · {instance.MinecraftVersion} · {instance.DisplayLoader}";
+        LaunchingVersionIconPath = instance.IconPath;
         LaunchStageMessage = "正在准备启动…";
         LaunchDetail = "";
         LaunchStats = "";
         LaunchErrorMessage = "";
+        LaunchErrorDetails = "";
+        LaunchErrorLogPath = "";
+        IsErrorDetailsExpanded = false;
+        IsErrorCopied = false;
         _lastUiSyncTimestamp = 0;
     }
 
@@ -1091,6 +1245,12 @@ public sealed partial class HomeViewModel : ViewModelBase
         LaunchPercentText = $"{LaunchProgress:P0}";
         LaunchResult = tracker.Outcome;
 
+        IsProgressIndeterminate = tracker.Outcome == LaunchOutcome.Running && !tracker.IsActiveStageDeterminate;
+        ProgressBarValue = tracker.Outcome == LaunchOutcome.Running
+            ? tracker.IsActiveStageDeterminate ? tracker.ActiveStageRatio : 0
+            : 1;
+        LaunchMetricText = FormatLaunchMetric(tracker);
+
         LaunchStageMessage = tracker.Outcome switch
         {
             LaunchOutcome.Succeeded => "游戏窗口已出现",
@@ -1105,6 +1265,8 @@ public sealed partial class HomeViewModel : ViewModelBase
 
         LaunchStats = FormatLaunchStats(tracker);
         LaunchErrorMessage = tracker.ErrorMessage ?? "";
+        LaunchErrorDetails = tracker.ErrorDetails ?? "";
+        LaunchErrorLogPath = tracker.ErrorLogPath ?? "";
         LaunchHeadline = tracker.Outcome switch
         {
             LaunchOutcome.Succeeded => "游戏已启动",
@@ -1114,6 +1276,27 @@ public sealed partial class HomeViewModel : ViewModelBase
         };
 
         return true;
+    }
+
+    private string FormatLaunchMetric(LaunchProgressTracker tracker) => tracker.Outcome switch
+    {
+        LaunchOutcome.Succeeded => "已完成",
+        LaunchOutcome.Failed => "启动失败",
+        LaunchOutcome.Canceled => "已取消",
+        _ when tracker.IsActiveStageDeterminate => $"{tracker.ActiveStageRatio:P0}",
+        _ => FormatIndeterminateMetric(tracker),
+    };
+
+    private string FormatIndeterminateMetric(LaunchProgressTracker tracker)
+    {
+        var stepText = $"步骤 {tracker.ActiveStepNumber}/{tracker.TotalSteps}";
+        var elapsed = _launchStartedTimestamp > 0
+            ? Stopwatch.GetElapsedTime(_launchStartedTimestamp)
+            : TimeSpan.Zero;
+
+        return elapsed.TotalSeconds >= 2
+            ? $"{stepText} · {elapsed:mm\\:ss}"
+            : stepText;
     }
 
     private static string FormatLaunchStats(LaunchProgressTracker tracker)

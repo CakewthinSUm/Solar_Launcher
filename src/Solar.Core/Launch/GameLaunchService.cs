@@ -99,7 +99,7 @@ public sealed class GameLaunchService(
             // 进程起来不等于启动成功：Java 参数错误、缺库、加载器崩溃都会让进程很快退出。
             // 等到窗口真的出现再报成功，失败时把日志尾部带出来，用户不用自己翻日志。
             stageProgress?.Report(new LaunchStageChanged(LaunchStage.WaitingForWindow, "正在等待游戏窗口…"));
-            await WaitForGameWindowAsync(launched, ct).ConfigureAwait(false);
+            await WaitForGameWindowAsync(launched, stageProgress, ct).ConfigureAwait(false);
 
             instance.LastPlayedAt = DateTimeOffset.Now;
             await versionRepository.SaveSettingsAsync(instance, ct).ConfigureAwait(false);
@@ -230,12 +230,16 @@ public sealed class GameLaunchService(
     /// 等游戏窗口出现。判定顺序参照 PCL 的 Watcher：
     /// 日志里的崩溃关键字优先，其次是进程退出、窗口出现、日志里程碑。
     /// </summary>
-    private async Task WaitForGameWindowAsync(LaunchedGame launched, CancellationToken ct)
+    private async Task WaitForGameWindowAsync(
+        LaunchedGame launched,
+        IProgress<LaunchStageChanged>? stageProgress,
+        CancellationToken ct)
     {
         var process = launched.Process;
         var monitor = new GameLogMonitor(launched.LogPath);
         var deadline = DateTimeOffset.UtcNow + GameWindowTimeout;
         var loaderWindowLogged = false;
+        var lastReportedMilestone = 0;
 
         while (true)
         {
@@ -245,16 +249,32 @@ public sealed class GameLaunchService(
 
             if (monitor.CrashDetected)
             {
-                throw new InvalidOperationException(
-                    $"游戏崩溃：{monitor.CrashLine}\n{monitor.Tail}"
-                    + $"\n完整日志：{launched.LogPath}");
+                var details = string.IsNullOrWhiteSpace(monitor.Tail)
+                    ? monitor.CrashLine
+                    : string.IsNullOrWhiteSpace(monitor.CrashLine)
+                        ? monitor.Tail
+                        : $"{monitor.CrashLine}\n{monitor.Tail}";
+                throw new LaunchException("游戏启动时发生崩溃", details, launched.LogPath);
             }
 
             if (monitor.Ended)
             {
-                throw new InvalidOperationException(
-                    $"游戏在加载完成前退出。\n{monitor.Tail}"
-                    + $"\n完整日志：{launched.LogPath}");
+                throw new LaunchException("游戏在加载完成前意外退出", monitor.Tail, launched.LogPath);
+            }
+
+            if (monitor.Milestones > lastReportedMilestone)
+            {
+                lastReportedMilestone = monitor.Milestones;
+                var milestoneMessage = lastReportedMilestone switch
+                {
+                    1 => "游戏进程已启动，正在初始化…",
+                    2 => "正在加载玩家配置…",
+                    3 => "正在初始化渲染引擎 (LWJGL)…",
+                    4 => "正在初始化音频引擎…",
+                    >= 5 => "正在加载游戏材质…",
+                    _ => "正在等待游戏窗口…",
+                };
+                stageProgress?.Report(new LaunchStageChanged(LaunchStage.WaitingForWindow, milestoneMessage));
             }
 
             bool exited;
@@ -283,14 +303,18 @@ public sealed class GameLaunchService(
                     // 加载器窗口不是游戏本体，继续等；只记一次日志
                     loaderWindowLogged = true;
                     logger.LogInformation("模组加载器窗口已出现，继续等待游戏窗口: {Title}", title);
+                    stageProgress?.Report(new LaunchStageChanged(
+                        LaunchStage.WaitingForWindow,
+                        $"模组加载器已启动 ({title})，正在等待游戏窗口…"));
                     break;
 
                 case GameWindowFinder.WindowKind.JavaError:
                     // Java 自己弹了报错框（例如版本要求的 JVM 参数当前 Java 不支持），
                     // 这不是游戏窗口，继续等只会白等
-                    throw new InvalidOperationException(
-                        $"Java 启动失败：{title}\n{ReadLogTail(launched.LogPath, 10)}"
-                        + $"\n完整日志：{launched.LogPath}");
+                    throw new LaunchException(
+                        $"Java 启动失败：{title}",
+                        ReadLogTail(launched.LogPath, 10),
+                        launched.LogPath);
             }
 
             // 反作弊或安全软件可能挡住窗口枚举；日志已经走到"材质已加载"就说明游戏起来了
@@ -302,17 +326,17 @@ public sealed class GameLaunchService(
 
             if (DateTimeOffset.UtcNow > deadline)
             {
-                throw new InvalidOperationException(
-                    $"等待游戏窗口超时（{GameWindowTimeout.TotalMinutes:0} 分钟），游戏可能卡在启动阶段。"
-                    + (string.IsNullOrWhiteSpace(monitor.Tail) ? "" : $"\n{monitor.Tail}")
-                    + $"\n完整日志：{launched.LogPath}");
+                throw new LaunchException(
+                    $"等待游戏窗口超时（{GameWindowTimeout.TotalMinutes:0} 分钟）",
+                    monitor.Tail,
+                    launched.LogPath);
             }
 
             await Task.Delay(250, ct).ConfigureAwait(false);
         }
     }
 
-    private static InvalidOperationException GameExited(LaunchedGame launched)
+    private static LaunchException GameExited(LaunchedGame launched)
     {
         var code = -1;
         try
@@ -328,10 +352,10 @@ public sealed class GameLaunchService(
 
         var tail = ReadLogTail(launched.LogPath, 10);
 
-        return new InvalidOperationException(
-            $"游戏进程已退出（退出码 {code}），窗口没有出现。"
-            + (string.IsNullOrWhiteSpace(tail) ? "" : $"\n{tail}")
-            + $"\n完整日志：{launched.LogPath}");
+        return new LaunchException(
+            $"游戏进程已退出（退出码 {code}）",
+            tail,
+            launched.LogPath);
     }
 
     /// <summary>读游戏日志的最后几行；日志正被写入，必须允许共享读取。</summary>

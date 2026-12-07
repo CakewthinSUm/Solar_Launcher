@@ -70,6 +70,22 @@ public sealed class LaunchProgressTracker
     public LaunchStage? ActiveStage =>
         _activeIndex >= 0 ? _plan[_activeIndex].Stage : null;
 
+    public int ActiveStepNumber => _activeIndex >= 0 ? _activeIndex + 1 : _plan.Count;
+
+    public int TotalSteps => _plan.Count;
+
+    /// <summary>当前活跃阶段是否有可细分的真实进度（如下载字节/文件数或加载器安装比例）。</summary>
+    public bool IsActiveStageDeterminate =>
+        Outcome == LaunchOutcome.Running
+        && ((ActiveStage == LaunchStage.Downloading && (TotalBytes > 0 || TotalFiles > 0))
+            || (ActiveStage == LaunchStage.InstallingLoader && _activeIndex >= 0 && _ratios[_activeIndex] > 0));
+
+    /// <summary>当前活跃阶段自身 0~1 的进度，不掺杂静态阶段权重。</summary>
+    public double ActiveStageRatio =>
+        _activeIndex >= 0
+            ? _ratios[_activeIndex]
+            : Outcome == LaunchOutcome.Succeeded ? 1 : 0;
+
     /// <summary>当前阶段上报的文案（如「正在解析版本…」）。</summary>
     public string ActiveMessage { get; private set; } = "";
 
@@ -90,6 +106,10 @@ public sealed class LaunchProgressTracker
     public LaunchOutcome Outcome { get; private set; } = LaunchOutcome.Running;
 
     public string? ErrorMessage { get; private set; }
+
+    public string? ErrorDetails { get; private set; }
+
+    public string? ErrorLogPath { get; private set; }
 
     /// <summary>处理一条阶段变化。</summary>
     public void Report(LaunchStageChanged change)
@@ -191,8 +211,8 @@ public sealed class LaunchProgressTracker
         _overallRatio = 1;
     }
 
-    /// <summary>启动失败：当前阶段标红，保留错误消息。</summary>
-    public void Fail(string message)
+    /// <summary>启动失败：当前阶段标红，保留错误消息、详情与日志路径。</summary>
+    public void Fail(string message, string? details = null, string? logPath = null)
     {
         if (Outcome != LaunchOutcome.Running)
         {
@@ -208,6 +228,8 @@ public sealed class LaunchProgressTracker
 
         Outcome = LaunchOutcome.Failed;
         ErrorMessage = message;
+        ErrorDetails = string.IsNullOrWhiteSpace(details) ? null : details.Trim();
+        ErrorLogPath = string.IsNullOrWhiteSpace(logPath) ? null : logPath;
     }
 
     /// <summary>用户取消：当前阶段用中性状态表示，不当成失败。</summary>
