@@ -85,6 +85,9 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private int _afterLaunchActionIndex;
 
+    [ObservableProperty]
+    private bool _autoOpenLogWindow;
+
     /// <summary>0 = 官方优先，1 = 镜像优先，2 = 仅镜像。</summary>
     [ObservableProperty]
     private int _modSourcePreferenceIndex;
@@ -227,6 +230,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                    || (VersionIsolationScope)Math.Clamp(DefaultIsolationIndex, 0, 4) != saved.DefaultIsolationScope
                    || (GameLanguage)Math.Clamp(GameLanguageIndex, 0, 2) != saved.GameLanguage
                    || (AfterLaunchAction)Math.Clamp(AfterLaunchActionIndex, 0, 2) != saved.AfterLaunchAction
+                   || AutoOpenLogWindow != saved.AutoOpenLogWindow
                    || (ModSourcePreference)Math.Clamp(ModSourcePreferenceIndex, 0, 2) != saved.ModSourcePreference
                    || NullIfBlank(ModMirrorUrl) != saved.ModMirrorUrl
                    || NullIfBlank(CurseForgeApiKey) != saved.CurseForgeApiKey
@@ -278,6 +282,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         DefaultIsolationIndex = (int)s.DefaultIsolationScope;
         GameLanguageIndex = (int)s.GameLanguage;
         AfterLaunchActionIndex = (int)s.AfterLaunchAction;
+        AutoOpenLogWindow = s.AutoOpenLogWindow;
         ModSourcePreferenceIndex = (int)s.ModSourcePreference;
         ModMirrorUrl = s.ModMirrorUrl ?? "";
         CurseForgeApiKey = s.CurseForgeApiKey ?? "";
@@ -533,6 +538,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.DefaultIsolationScope,
             s.GameLanguage,
             s.AfterLaunchAction,
+            s.AutoOpenLogWindow,
             s.ModSourcePreference,
             s.ModMirrorUrl,
             s.CurseForgeApiKey,
@@ -551,6 +557,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         s.DefaultIsolationScope = (VersionIsolationScope)Math.Clamp(DefaultIsolationIndex, 0, 4);
         s.GameLanguage = (GameLanguage)Math.Clamp(GameLanguageIndex, 0, 2);
         s.AfterLaunchAction = (AfterLaunchAction)Math.Clamp(AfterLaunchActionIndex, 0, 2);
+        s.AutoOpenLogWindow = AutoOpenLogWindow;
 
         // Mod 源三项：换了任何一个，缓存里的项目与版本都属于旧源，必须清掉
         var modSourceChanged = s.ModSourcePreference != (ModSourcePreference)Math.Clamp(ModSourcePreferenceIndex, 0, 2)
@@ -595,6 +602,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.DefaultIsolationScope = previous.DefaultIsolationScope;
             s.GameLanguage = previous.GameLanguage;
             s.AfterLaunchAction = previous.AfterLaunchAction;
+            s.AutoOpenLogWindow = previous.AutoOpenLogWindow;
             s.ModSourcePreference = previous.ModSourcePreference;
             s.ModMirrorUrl = previous.ModMirrorUrl;
             s.CurseForgeApiKey = previous.CurseForgeApiKey;

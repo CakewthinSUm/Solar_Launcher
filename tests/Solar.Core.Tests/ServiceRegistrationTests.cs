@@ -36,6 +36,9 @@ public sealed class ServiceRegistrationTests : IDisposable
         Assert.NotNull(provider.GetRequiredService<IVersionScanner>());
         Assert.NotNull(provider.GetRequiredService<IVersionCreationService>());
         Assert.NotNull(provider.GetRequiredService<IGameLaunchService>());
+        Assert.NotNull(provider.GetRequiredService<IGameProcessManager>());
+        Assert.NotNull(provider.GetRequiredService<ICrashAnalyzer>());
+        Assert.NotNull(provider.GetRequiredService<ICrashReportExporter>());
         Assert.NotNull(provider.GetRequiredService<IModpackService>());
         Assert.NotNull(provider.GetRequiredService<IJavaDetector>());
         Assert.NotNull(provider.GetRequiredService<IUpdateService>());

@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="Solar.App.Views.CrashReportDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    Title="游戏崩溃诊断"
+    CloseButtonText="关闭"
+    DefaultButton="Primary"
+    PrimaryButtonText="导出日志包 (.zip)"
+    SecondaryButtonText="复制诊断摘要"
+    mc:Ignorable="d">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">680</x:Double>
+    </ContentDialog.Resources>
+
+    <ScrollViewer MaxHeight="500" Padding="0,0,8,0">
+        <StackPanel Width="600" Spacing="12">
+            <InfoBar
+                x:Name="ActionInfoBar"
+                IsClosable="True"
+                IsOpen="False" />
+
+            <!-- 概览卡片 -->
+            <Border Style="{StaticResource SolarCardStyle}">
+                <StackPanel Spacing="8">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            Grid.Column="0"
+                            VerticalAlignment="Top"
+                            Margin="0,2,0,0"
+                            FontSize="20"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Glyph="&#xE783;" />
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                Text="{x:Bind Analysis.Title}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                x:Name="MetaSubtitleText"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Analysis.Summary}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- 疑似相关模组 -->
+            <StackPanel
+                x:Name="SuspectedModsPanel"
+                Spacing="6"
+                Visibility="{x:Bind HasSuspectedMods, Converter={StaticResource VisibleWhenTrue}}">
+                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="疑似相关模组" />
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{x:Bind Analysis.SuspectedMods}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="6" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Border
+                                    Padding="10,4"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12">
+                                    <TextBlock
+                                        FontFamily="Consolas"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind}" />
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+
+            <!-- 排查建议 -->
+            <Border
+                Style="{StaticResource SolarCardStyle}"
+                Visibility="{x:Bind HasSuggestions, Converter={StaticResource VisibleWhenTrue}}">
+                <StackPanel Spacing="6">
+                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="排查建议" />
+                    <ItemsControl ItemsSource="{x:Bind Analysis.Suggestions}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Grid Margin="0,2" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="•" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Style="{StaticResource BodyTextBlockStyle}"
+                                        Text="{x:Bind}"
+                                        TextWrapping="Wrap" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- 快捷操作 -->
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Click="OpenLogLocation_Click" Content="打开日志所在位置" />
+                <Button
+                    Click="OpenLogViewer_Click"
+                    Content="打开日志查看器"
+                    Visibility="{x:Bind HasSession, Converter={StaticResource VisibleWhenTrue}}" />
+            </StackPanel>
+
+            <!-- 关键错误日志 -->
+            <StackPanel
+                Spacing="6"
+                Visibility="{x:Bind HasKeyLogExcerpt, Converter={StaticResource VisibleWhenTrue}}">
+                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="关键日志摘要" />
+                <Border
+                    Padding="10"
+                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource ControlCornerRadius}">
+                    <ScrollViewer
+                        MaxHeight="180"
+                        HorizontalScrollBarVisibility="Auto"
+                        VerticalScrollBarVisibility="Auto">
+                        <TextBlock
+                            FontFamily="Consolas"
+                            FontSize="12"
+                            IsTextSelectionEnabled="True"
+                            Text="{x:Bind Analysis.KeyLogExcerpt}"
+                            TextWrapping="NoWrap" />
+                    </ScrollViewer>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

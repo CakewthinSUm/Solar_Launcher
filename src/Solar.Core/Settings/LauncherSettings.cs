@@ -66,6 +66,9 @@ public sealed class LauncherSettings
     /// <summary>游戏窗口出现后对启动器窗口的处理方式。默认保持不动。</summary>
     public AfterLaunchAction AfterLaunchAction { get; set; } = AfterLaunchAction.Nothing;
 
+    /// <summary>启动游戏时是否自动打开独立实时日志窗口。</summary>
+    public bool AutoOpenLogWindow { get; set; }
+
     /// <summary>
     /// 新建版本时版本隔离的默认档位（对齐 PCL 的 5 档）。默认隔离所有版本。
     /// </summary>

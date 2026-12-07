@@ -194,6 +194,38 @@
                         </Grid>
                     </Border>
 
+                    <!-- 启动时打开日志窗口 -->
+                    <Border Style="{StaticResource SolarCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                FontSize="18"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE756;" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="启动时打开日志窗口" />
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="拉起游戏进程后自动打开独立实时日志窗口，方便排查模组加载与运行问题。"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="启动时打开日志窗口"
+                                IsOn="{x:Bind ViewModel.AutoOpenLogWindow, Mode=TwoWay}"
+                                OffContent="关"
+                                OnContent="开" />
+                        </Grid>
+                    </Border>
+
                     <!-- 新建版本的隔离默认值 -->
                     <Border Style="{StaticResource SolarCardStyle}">
                         <Grid ColumnSpacing="16">

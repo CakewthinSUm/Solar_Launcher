@@ -139,6 +139,13 @@ public sealed partial class LaunchDock : UserControl
                 Close();
             }
         }
+        else if (e.PropertyName == nameof(HomeViewModel.IsLaunchFailed)
+                 && ViewModel?.IsLaunchFailed == true
+                 && _state == MorphState.Opening)
+        {
+            // 极快失败时直接释放固定高度，避免错误栏与崩溃分析按钮被裁剪
+            ApplyOpenState();
+        }
     }
 
     private void Open()

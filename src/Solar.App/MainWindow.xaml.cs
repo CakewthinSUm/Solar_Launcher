@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Solar.App.Services;
 using Solar.App.Views;
+using Solar.Core.Launch;
 
 namespace Solar.App;
 
@@ -58,6 +59,7 @@ public sealed partial class MainWindow : Window
 
     private readonly TaskbarProgressService _taskbarProgress = App.GetService<TaskbarProgressService>();
     private readonly AppUpdateCoordinator _updateCoordinator = App.GetService<AppUpdateCoordinator>();
+    private readonly GameProcessCoordinator _processCoordinator = App.GetService<GameProcessCoordinator>();
 
     public MainWindow()
     {
@@ -75,8 +77,16 @@ public sealed partial class MainWindow : Window
         _taskbarProgress.Attach(WinRT.Interop.WindowNative.GetWindowHandle(this));
 
         _updateCoordinator.PropertyChanged += UpdateCoordinator_PropertyChanged;
-        Closed += (_, _) => _updateCoordinator.PropertyChanged -= UpdateCoordinator_PropertyChanged;
+        _processCoordinator.PropertyChanged += ProcessCoordinator_PropertyChanged;
+        Closed += (_, _) =>
+        {
+            _updateCoordinator.PropertyChanged -= UpdateCoordinator_PropertyChanged;
+            _processCoordinator.PropertyChanged -= ProcessCoordinator_PropertyChanged;
+            _processCoordinator.CloseAllLogWindows();
+        };
         SyncUpdateInfoBar();
+        RunningGamesListView.ItemsSource = _processCoordinator.RunningSessions;
+        SyncRunningGamesPill();
 
         // 还没进过下载页时，点父项默认落在 Minecraft 分区
         _lastDownloadItem = MinecraftNavItem;
@@ -86,6 +96,34 @@ public sealed partial class MainWindow : Window
     }
 
     private void UpdateCoordinator_PropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncUpdateInfoBar();
+
+    private void ProcessCoordinator_PropertyChanged(object? sender, PropertyChangedEventArgs e) => SyncRunningGamesPill();
+
+    private void SyncRunningGamesPill()
+    {
+        RunningGamesButton.Visibility = _processCoordinator.HasRunningGames
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        RunningGamesText.Text = _processCoordinator.RunningPillText;
+    }
+
+    private void RunningGameLog_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: GameProcessSession session })
+        {
+            RunningGamesFlyout.Hide();
+            _processCoordinator.ShowLogWindow(session);
+        }
+    }
+
+    private void RunningGameKill_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: GameProcessSession session })
+        {
+            RunningGamesFlyout.Hide();
+            _ = _processCoordinator.RequestKillSessionAsync(session);
+        }
+    }
 
     private void SyncUpdateInfoBar()
     {

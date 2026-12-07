@@ -33,6 +33,13 @@ public sealed record LaunchStageChanged(LaunchStage Stage, string Message, doubl
 
 public interface IGameLaunchService
 {
+    /// <summary>完整流程：解析版本 → 选 Java → 补齐文件 → 启动并托管进程。</summary>
+    Task<GameProcessSession> LaunchSessionAsync(
+        GameVersion instance,
+        IProgress<DownloadProgress>? downloadProgress = null,
+        IProgress<LaunchStageChanged>? stageProgress = null,
+        CancellationToken ct = default);
+
     /// <summary>完整流程：解析版本 → 选 Java → 补齐文件 → 启动进程。</summary>
     Task<Process> LaunchAsync(
         GameVersion instance,
@@ -54,7 +61,7 @@ public sealed class GameLaunchService(
     IVersionResolver resolver,
     IJavaDetector javaDetector,
     IGameDownloader downloader,
-    IGameLauncher launcher,
+    IGameProcessManager processManager,
     LaunchContextFactory contextFactory,
     IAccountStore accountStore,
     IMicrosoftAuthService authService,
@@ -69,6 +76,17 @@ public sealed class GameLaunchService(
     private static readonly TimeSpan GameWindowTimeout = TimeSpan.FromMinutes(5);
 
     public async Task<Process> LaunchAsync(
+        GameVersion instance,
+        IProgress<DownloadProgress>? downloadProgress = null,
+        IProgress<LaunchStageChanged>? stageProgress = null,
+        CancellationToken ct = default)
+    {
+        var session = await LaunchSessionAsync(instance, downloadProgress, stageProgress, ct)
+            .ConfigureAwait(false);
+        return session.Process;
+    }
+
+    public async Task<GameProcessSession> LaunchSessionAsync(
         GameVersion instance,
         IProgress<DownloadProgress>? downloadProgress = null,
         IProgress<LaunchStageChanged>? stageProgress = null,
@@ -92,36 +110,34 @@ public sealed class GameLaunchService(
         // 首次启动预处理 options.txt（语言 + 无障碍引导），规则与 PCL 一致
         EnsureFirstRunOptions(instance, context.GameDirectory, settings.Current.GameLanguage);
 
-        var launched = launcher.Start(context);
+        var session = processManager.StartSession(context);
 
         try
         {
             // 进程起来不等于启动成功：Java 参数错误、缺库、加载器崩溃都会让进程很快退出。
             // 等到窗口真的出现再报成功，失败时把日志尾部带出来，用户不用自己翻日志。
             stageProgress?.Report(new LaunchStageChanged(LaunchStage.WaitingForWindow, "正在等待游戏窗口…"));
-            await WaitForGameWindowAsync(launched, stageProgress, ct).ConfigureAwait(false);
+            await WaitForGameWindowAsync(session, stageProgress, ct).ConfigureAwait(false);
 
+            processManager.MarkRunning(session);
             instance.LastPlayedAt = DateTimeOffset.Now;
             await versionRepository.SaveSettingsAsync(instance, ct).ConfigureAwait(false);
-            logger.LogInformation("版本 {Version} 已启动，pid={Pid}", instance.Name, launched.Process.Id);
+            logger.LogInformation("版本 {Version} 已启动，pid={Pid}", instance.Name, session.ProcessId);
 
-            return launched.Process;
+            return session;
         }
-        catch
+        catch (OperationCanceledException)
         {
-            try
-            {
-                if (!launched.Process.HasExited)
-                {
-                    launched.Process.Kill(entireProcessTree: true);
-                }
-            }
-            catch
-            {
-            }
-
-            launched.Process.Dispose();
+            session.Kill();
+            await Task.WhenAny(session.FinalizedTask, Task.Delay(3000)).ConfigureAwait(false);
             throw;
+        }
+        catch (Exception ex)
+        {
+            var summary = (ex as LaunchException)?.Summary ?? ex.Message;
+            var details = (ex as LaunchException)?.Details;
+            var analysis = await processManager.FailStartupAsync(session, summary).ConfigureAwait(false);
+            throw new GameLaunchException(summary, details, analysis, session.LogPath, ex);
         }
     }
 
@@ -231,12 +247,12 @@ public sealed class GameLaunchService(
     /// 日志里的崩溃关键字优先，其次是进程退出、窗口出现、日志里程碑。
     /// </summary>
     private async Task WaitForGameWindowAsync(
-        LaunchedGame launched,
+        GameProcessSession session,
         IProgress<LaunchStageChanged>? stageProgress,
         CancellationToken ct)
     {
-        var process = launched.Process;
-        var monitor = new GameLogMonitor(launched.LogPath);
+        var process = session.Process;
+        var monitor = new GameLogMonitor(session.LogPath);
         var deadline = DateTimeOffset.UtcNow + GameWindowTimeout;
         var loaderWindowLogged = false;
         var lastReportedMilestone = 0;
@@ -254,12 +270,12 @@ public sealed class GameLaunchService(
                     : string.IsNullOrWhiteSpace(monitor.CrashLine)
                         ? monitor.Tail
                         : $"{monitor.CrashLine}\n{monitor.Tail}";
-                throw new LaunchException("游戏启动时发生崩溃", details, launched.LogPath);
+                throw new LaunchException("游戏启动时发生崩溃", details, session.LogPath);
             }
 
             if (monitor.Ended)
             {
-                throw new LaunchException("游戏在加载完成前意外退出", monitor.Tail, launched.LogPath);
+                throw new LaunchException("游戏在加载完成前意外退出", monitor.Tail, session.LogPath);
             }
 
             if (monitor.Milestones > lastReportedMilestone)
@@ -285,15 +301,15 @@ public sealed class GameLaunchService(
             catch (InvalidOperationException)
             {
                 // 刚好在这一刻退出，与下面的 HasExited 同理
-                throw GameExited(launched);
+                throw GameExited(session);
             }
 
             if (exited)
             {
-                throw GameExited(launched);
+                throw GameExited(session);
             }
 
-            switch (GameWindowFinder.Probe(process.Id, out var title))
+            switch (GameWindowFinder.Probe(session.ProcessId, out var title))
             {
                 case GameWindowFinder.WindowKind.Game:
                     logger.LogInformation("游戏窗口已出现: {Title}", title);
@@ -313,8 +329,8 @@ public sealed class GameLaunchService(
                     // 这不是游戏窗口，继续等只会白等
                     throw new LaunchException(
                         $"Java 启动失败：{title}",
-                        ReadLogTail(launched.LogPath, 10),
-                        launched.LogPath);
+                        ReadLogTail(session.LogPath, 10),
+                        session.LogPath);
             }
 
             // 反作弊或安全软件可能挡住窗口枚举；日志已经走到"材质已加载"就说明游戏起来了
@@ -329,33 +345,33 @@ public sealed class GameLaunchService(
                 throw new LaunchException(
                     $"等待游戏窗口超时（{GameWindowTimeout.TotalMinutes:0} 分钟）",
                     monitor.Tail,
-                    launched.LogPath);
+                    session.LogPath);
             }
 
             await Task.Delay(250, ct).ConfigureAwait(false);
         }
     }
 
-    private static LaunchException GameExited(LaunchedGame launched)
+    private static LaunchException GameExited(GameProcessSession session)
     {
         var code = -1;
         try
         {
-            if (launched.Process.HasExited)
+            if (session.Process.HasExited)
             {
-                code = launched.Process.ExitCode;
+                code = session.Process.ExitCode;
             }
         }
         catch (InvalidOperationException)
         {
         }
 
-        var tail = ReadLogTail(launched.LogPath, 10);
+        var tail = ReadLogTail(session.LogPath, 10);
 
         return new LaunchException(
             $"游戏进程已退出（退出码 {code}）",
             tail,
-            launched.LogPath);
+            session.LogPath);
     }
 
     /// <summary>读游戏日志的最后几行；日志正被写入，必须允许共享读取。</summary>
