@@ -18,17 +18,26 @@ public sealed record UpdateOptions(
     string RepositoryOwner = "CakewthinSUm",
     string RepositoryName = "Solar_Launcher",
     string ApiBaseUrl = "https://api.github.com",
-    string? ManifestUrl = null)
+    string? ManifestUrl = null,
+    string? LegacyManifestUrl = null)
 {
     public string GetManifestUrl() =>
         !string.IsNullOrWhiteSpace(ManifestUrl)
             ? ManifestUrl.Trim()
+            : $"https://raw.githubusercontent.com/{RepositoryOwner}/{RepositoryName}/main/updates/latest.json";
+
+    public string GetLegacyManifestUrl() =>
+        !string.IsNullOrWhiteSpace(LegacyManifestUrl)
+            ? LegacyManifestUrl.Trim()
             : $"https://github.com/{RepositoryOwner}/{RepositoryName}/releases/latest/download/latest.json";
 }
 
-/// <summary>发版附带的静态 <c>latest.json</c> 清单结构（用于绕过 GitHub API 60 次/小时限流）。</summary>
+/// <summary>发版附带的静态 <c>latest.json</c> 清单结构（支持 v2 双通道与 v1 单条目，用于绕过 GitHub API 60 次/小时限流）。</summary>
 public sealed class UpdateManifestDto
 {
+    public int SchemaVersion { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
+    public UpdateManifestChannelsDto? Channels { get; set; }
     public string? Version { get; set; }
     public string? Tag { get; set; }
     public string? Title { get; set; }
@@ -37,6 +46,13 @@ public sealed class UpdateManifestDto
     public string? Notes { get; set; }
     public string? ReleaseUrl { get; set; }
     public Dictionary<string, UpdateManifestAssetDto>? Assets { get; set; }
+}
+
+/// <summary>v2 静态更新清单的双通道容器。</summary>
+public sealed class UpdateManifestChannelsDto
+{
+    public UpdateManifestDto? Stable { get; set; }
+    public UpdateManifestDto? Prerelease { get; set; }
 }
 
 /// <summary>静态清单中的单个更新包条目。</summary>

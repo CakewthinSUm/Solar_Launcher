@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "updatedAt": "2026-12-07T13:09:03.1702413+00:00",
+  "channels": {
+    "stable": null,
+    "prerelease": {
+      "version": "0.3.0-beta",
+      "tag": "v0.3.0-beta",
+      "title": "v0.3.0-beta",
+      "prerelease": true,
+      "publishedAt": "2026-12-07T13:09:03.1702413+00:00",
+      "notes": "## 更新内容\n\n- **游戏进程监控与崩溃分析**：新增游戏进程监控、崩溃自动分析与崩溃报告导出，以及实时日志窗口（#56）\n- **启动体验优化**：优化启动过渡动画与主页启动卡片交互体验（#55）\n\n## 下载\n\n- **x64**：`SolarLauncher-0.3.0-beta-win-x64-singlefile.exe`\n- **ARM64**：`SolarLauncher-0.3.0-beta-win-arm64-singlefile.exe`\n- **静态更新清单**：`latest.json`\n- **SHA-256 校验**：`SHA256SUMS.txt`\n\n单文件、自包含，下载后直接运行（可自由重命名）。",
+      "releaseUrl": "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.0-beta",
+      "assets": {
+        "win-x64-singlefile": {
+          "name": "SolarLauncher-0.3.0-beta-win-x64-singlefile.exe",
+          "url": "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.0-beta/SolarLauncher-0.3.0-beta-win-x64-singlefile.exe",
+          "sha256": "c0d739c8bf00ebfa2514ed3149eb5ae84a71bd322149cd00fd87bc8a52c6e4e5",
+          "size": 69031905
+        },
+        "win-arm64-singlefile": {
+          "name": "SolarLauncher-0.3.0-beta-win-arm64-singlefile.exe",
+          "url": "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.0-beta/SolarLauncher-0.3.0-beta-win-arm64-singlefile.exe",
+          "sha256": "c9248e00efd5261fda86482d0dd6e457cdb1e27c893da82cc7d26be318fec1a1",
+          "size": 66774133
+        }
+      }
+    }
+  }
+}

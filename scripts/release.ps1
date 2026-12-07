@@ -203,7 +203,67 @@ if ($generatedArtifacts.Count -gt 0) {
     $json = $manifest | ConvertTo-Json -Depth 6
     [System.IO.File]::WriteAllText($manifestPath, $json, [System.Text.UTF8Encoding]::new($false))
     Write-Host "==> 静态更新清单 $manifestPath"
-    Write-Host "    发版时请将 latest.json 与 SHA256SUMS.txt 随安装包一并上传到 GitHub Release。"
+
+    # 同步更新仓库内的双通道静态清单 updates/latest.json（供客户端直连 raw.githubusercontent.com 读取）
+    $repoManifestDir = Join-Path $root "updates"
+    if (-not (Test-Path $repoManifestDir)) { New-Item -ItemType Directory -Path $repoManifestDir -Force | Out-Null }
+    $repoManifestPath = Join-Path $repoManifestDir "latest.json"
+
+    $stableChannel = $null
+    $prereleaseChannel = $null
+    if (Test-Path $repoManifestPath) {
+        try {
+            $existingRepo = Get-Content $repoManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $existingRepo.channels) {
+                $stableChannel = $existingRepo.channels.stable
+                $prereleaseChannel = $existingRepo.channels.prerelease
+            }
+        }
+        catch {
+            Write-Warning "读取已有 updates/latest.json 失败，将重新生成: $_"
+        }
+    }
+
+    $targetExistingChannel = if ($isPrerelease) { $prereleaseChannel } else { $stableChannel }
+    $channelAssets = [ordered]@{}
+    if ($null -ne $targetExistingChannel -and $targetExistingChannel.version -eq $Version -and $null -ne $targetExistingChannel.assets) {
+        foreach ($prop in $targetExistingChannel.assets.PSObject.Properties) {
+            $channelAssets[$prop.Name] = $prop.Value
+        }
+    }
+    foreach ($key in $manifestAssets.Keys) {
+        $channelAssets[$key] = $manifestAssets[$key]
+    }
+
+    $channelEntry = [ordered]@{
+        version     = $Version
+        tag         = $effectiveTag
+        title       = $effectiveTag
+        prerelease  = $isPrerelease
+        publishedAt = $manifest.publishedAt
+        notes       = $manifest.notes
+        releaseUrl  = $manifest.releaseUrl
+        assets      = $channelAssets
+    }
+
+    if ($isPrerelease) {
+        $prereleaseChannel = $channelEntry
+    } else {
+        $stableChannel = $channelEntry
+    }
+
+    $repoManifest = [ordered]@{
+        schemaVersion = 2
+        updatedAt     = [DateTimeOffset]::UtcNow.ToString("O")
+        channels      = [ordered]@{
+            stable     = $stableChannel
+            prerelease = $prereleaseChannel
+        }
+    }
+    $repoJson = $repoManifest | ConvertTo-Json -Depth 7
+    [System.IO.File]::WriteAllText($repoManifestPath, $repoJson, [System.Text.UTF8Encoding]::new($false))
+    Write-Host "==> 双通道清单 $repoManifestPath"
+    Write-Host "    发版时请将 latest.json 与 SHA256SUMS.txt 随安装包一并上传到 GitHub Release，并提交 updates/latest.json 到 main。"
 }
 
 Write-Host "完成。"

@@ -373,8 +373,200 @@ public sealed class UpdateTests : IDisposable
         Assert.Equal(sha, update.ExpectedSha256);
         Assert.Single(requestedUrls);
         Assert.Equal(
-            "https://github.com/CakewthinSUm/Solar_Launcher/releases/latest/download/latest.json",
+            "https://raw.githubusercontent.com/CakewthinSUm/Solar_Launcher/main/updates/latest.json",
             requestedUrls[0]);
+    }
+
+    [Fact]
+    public async Task GitHubReleaseClient_DualChannelManifestSelectsByChannelAndHighestVersion()
+    {
+        const string shaStable = "1111111111111111111111111111111111111111111111111111111111111111";
+        const string shaPre = "2222222222222222222222222222222222222222222222222222222222222222";
+        const string shaStable030 = "3333333333333333333333333333333333333333333333333333333333333333";
+
+        var manifestJson = $$"""
+        {
+          "schemaVersion": 2,
+          "updatedAt": "2026-12-07T13:09:03Z",
+          "channels": {
+            "stable": {
+              "version": "0.2.5",
+              "tag": "v0.2.5",
+              "title": "v0.2.5",
+              "prerelease": false,
+              "notes": "正式版 0.2.5",
+              "releaseUrl": "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.2.5",
+              "assets": {
+                "win-x64-singlefile": {
+                  "name": "SolarLauncher-0.2.5-win-x64-singlefile.exe",
+                  "url": "https://example.invalid/0.2.5.exe",
+                  "sha256": "{{shaStable}}",
+                  "size": 100
+                }
+              }
+            },
+            "prerelease": {
+              "version": "0.3.0-beta",
+              "tag": "v0.3.0-beta",
+              "title": "v0.3.0-beta",
+              "prerelease": true,
+              "notes": "预发布版 0.3.0-beta",
+              "releaseUrl": "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.0-beta",
+              "assets": {
+                "win-x64-singlefile": {
+                  "name": "SolarLauncher-0.3.0-beta-win-x64-singlefile.exe",
+                  "url": "https://example.invalid/0.3.0-beta.exe",
+                  "sha256": "{{shaPre}}",
+                  "size": 200
+                }
+              }
+            }
+          }
+        }
+        """;
+
+        var useNewStable = false;
+        var manifestWith030Stable = $$"""
+        {
+          "schemaVersion": 2,
+          "updatedAt": "2026-12-08T12:00:00Z",
+          "channels": {
+            "stable": {
+              "version": "0.3.0",
+              "tag": "v0.3.0",
+              "title": "v0.3.0",
+              "prerelease": false,
+              "assets": {
+                "win-x64-singlefile": {
+                  "name": "SolarLauncher-0.3.0-win-x64-singlefile.exe",
+                  "url": "https://example.invalid/0.3.0.exe",
+                  "sha256": "{{shaStable030}}",
+                  "size": 300
+                }
+              }
+            },
+            "prerelease": {
+              "version": "0.3.0-beta",
+              "tag": "v0.3.0-beta",
+              "title": "v0.3.0-beta",
+              "prerelease": true,
+              "assets": {
+                "win-x64-singlefile": {
+                  "name": "SolarLauncher-0.3.0-beta-win-x64-singlefile.exe",
+                  "url": "https://example.invalid/0.3.0-beta.exe",
+                  "sha256": "{{shaPre}}",
+                  "size": 200
+                }
+              }
+            }
+          }
+        }
+        """;
+
+        var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(useNewStable ? manifestWith030Stable : manifestJson, Encoding.UTF8, "application/json"),
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new GitHubReleaseClient(http, new UpdateOptions(), NullLogger<GitHubReleaseClient>.Instance);
+
+        // 0.2.6-beta + Auto -> 命中 channels.prerelease (0.3.0-beta)
+        var betaAuto = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.6-beta"), "win-x64", AppDistributionKind.SingleFile, UpdateChannel.Auto);
+        Assert.NotNull(betaAuto);
+        Assert.Equal("0.3.0-beta", betaAuto.Version.ToString());
+        Assert.True(betaAuto.IsPrerelease);
+        Assert.Equal(shaPre, betaAuto.ExpectedSha256);
+
+        // 0.2.6-beta + Stable -> 跳过 0.3.0-beta，stable (0.2.5) <= 0.2.6-beta 故无更新
+        var betaStableOnly = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.6-beta"), "win-x64", AppDistributionKind.SingleFile, UpdateChannel.Stable);
+        Assert.Null(betaStableOnly);
+
+        // 0.2.0 + Auto -> 仅接收正式版 0.2.5
+        var stableAuto = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.0"), "win-x64", AppDistributionKind.SingleFile, UpdateChannel.Auto);
+        Assert.NotNull(stableAuto);
+        Assert.Equal("0.2.5", stableAuto.Version.ToString());
+        Assert.False(stableAuto.IsPrerelease);
+
+        // 0.2.0 + Prerelease -> 比较 0.2.5 与 0.3.0-beta，选更高的 0.3.0-beta
+        var stableOptInPre = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.0"), "win-x64", AppDistributionKind.SingleFile, UpdateChannel.Prerelease);
+        Assert.NotNull(stableOptInPre);
+        Assert.Equal("0.3.0-beta", stableOptInPre.Version.ToString());
+
+        // 0.3.0-beta + Auto，当正式版发布到 0.3.0 时应自动升级到 0.3.0 正式版
+        useNewStable = true;
+        var betaToStable = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.3.0-beta"), "win-x64", AppDistributionKind.SingleFile, UpdateChannel.Auto);
+        Assert.NotNull(betaToStable);
+        Assert.Equal("0.3.0", betaToStable.Version.ToString());
+        Assert.False(betaToStable.IsPrerelease);
+        Assert.Equal(shaStable030, betaToStable.ExpectedSha256);
+    }
+
+    [Fact]
+    public async Task GitHubReleaseClient_FallsBackToLegacyManifestWhenPrimaryReturns404()
+    {
+        const string sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var legacyJson = $$"""
+        {
+          "version": "0.2.6-beta",
+          "tag": "v0.2.6-beta",
+          "prerelease": false,
+          "assets": {
+            "win-x64-singlefile": {
+              "name": "SolarLauncher-0.2.6-beta-win-x64-singlefile.exe",
+              "url": "https://example.invalid/0.2.6-beta.exe",
+              "sha256": "{{sha}}",
+              "size": 123
+            }
+          }
+        }
+        """;
+
+        var requestedUrls = new List<string>();
+        var handler = new StubHttpHandler(req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            requestedUrls.Add(url);
+
+            if (url.Contains("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+
+            if (url.Contains("api.github.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(legacyJson, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new GitHubReleaseClient(http, new UpdateOptions(), NullLogger<GitHubReleaseClient>.Instance);
+
+        var update = await client.FindLatestUpdateAsync(
+            SemanticVersion.Parse("0.2.5-beta"),
+            "win-x64",
+            AppDistributionKind.SingleFile,
+            UpdateChannel.Auto);
+
+        Assert.NotNull(update);
+        Assert.Equal("0.2.6-beta", update.Version.ToString());
+        Assert.Equal(2, requestedUrls.Count);
+        Assert.Equal(
+            "https://raw.githubusercontent.com/CakewthinSUm/Solar_Launcher/main/updates/latest.json",
+            requestedUrls[0]);
+        Assert.Equal(
+            "https://github.com/CakewthinSUm/Solar_Launcher/releases/latest/download/latest.json",
+            requestedUrls[1]);
     }
 
     [Fact]

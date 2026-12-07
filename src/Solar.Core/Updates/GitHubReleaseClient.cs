@@ -54,6 +54,7 @@ public sealed class GitHubReleaseClient
         CancellationToken ct = default)
     {
         var manifestUrl = _options.GetManifestUrl();
+        var legacyManifestUrl = _options.GetLegacyManifestUrl();
         var apiBase = _options.ApiBaseUrl.TrimEnd('/');
         var apiUrl = $"{apiBase}/repos/{_options.RepositoryOwner}/{_options.RepositoryName}/releases?per_page=20";
         var now = _utcNow();
@@ -63,7 +64,8 @@ public sealed class GitHubReleaseClient
         if (!force && cache is not null)
         {
             if (cache.Manifest is not null
-                && string.Equals(cache.ManifestUrl, manifestUrl, StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(cache.ManifestUrl, manifestUrl, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(cache.ManifestUrl, legacyManifestUrl, StringComparison.OrdinalIgnoreCase))
                 && now - cache.ManifestCheckedAtUtc < AutoCheckCooldown)
             {
                 return EvaluateManifest(cache.Manifest, currentVersion, architectureRid, distributionKind, channel);
@@ -79,7 +81,7 @@ public sealed class GitHubReleaseClient
             }
         }
 
-        // 1. 主路径：静态 latest.json（无 api.github.com 未认证限流）
+        // 1. 主路径：仓库内双通道静态 updates/latest.json（无 api.github.com 未认证限流）
         var (manifestResolved, manifestResult) = await TryFetchFromManifestAsync(
             manifestUrl, cache, now, currentVersion, architectureRid, distributionKind, channel, ct).ConfigureAwait(false);
         if (manifestResolved)
@@ -87,7 +89,18 @@ public sealed class GitHubReleaseClient
             return manifestResult;
         }
 
-        // 2. 回退路径：仅当 latest.json 不存在（404，如历史版本未附带）时请求 api.github.com
+        // 2. 次级回退：旧版 Release 静态 latest.json（仅当主清单返回 404 时请求）
+        if (!string.Equals(legacyManifestUrl, manifestUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            var (legacyResolved, legacyResult) = await TryFetchFromManifestAsync(
+                legacyManifestUrl, cache, now, currentVersion, architectureRid, distributionKind, channel, ct).ConfigureAwait(false);
+            if (legacyResolved)
+            {
+                return legacyResult;
+            }
+        }
+
+        // 3. 最终回退：仅当两份静态清单均不存在（404）时请求 api.github.com
         return await FetchFromGitHubApiAsync(
             apiUrl, cache, now, currentVersion, architectureRid, distributionKind, channel, ct).ConfigureAwait(false);
     }
@@ -145,7 +158,7 @@ public sealed class GitHubReleaseClient
 
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var manifest = await JsonSerializer.DeserializeAsync<UpdateManifestDto>(stream, JsonOptions, ct).ConfigureAwait(false);
-        if (manifest is null || string.IsNullOrWhiteSpace(manifest.Version))
+        if (manifest is null || (string.IsNullOrWhiteSpace(manifest.Version) && manifest.Channels is null))
         {
             return (false, null);
         }
@@ -233,19 +246,64 @@ public sealed class GitHubReleaseClient
         AppDistributionKind distributionKind,
         UpdateChannel channel)
     {
+        var includePrerelease = ShouldIncludePrerelease(currentVersion, channel);
+
+        if (manifest.Channels is not null)
+        {
+            UpdateInfo? best = null;
+
+            if (manifest.Channels.Stable is not null)
+            {
+                best = EvaluateSingleManifest(
+                    manifest.Channels.Stable,
+                    currentVersion,
+                    architectureRid,
+                    distributionKind,
+                    includePrerelease,
+                    forcePrereleaseFlag: false);
+            }
+
+            if (includePrerelease && manifest.Channels.Prerelease is not null)
+            {
+                var pre = EvaluateSingleManifest(
+                    manifest.Channels.Prerelease,
+                    currentVersion,
+                    architectureRid,
+                    distributionKind,
+                    includePrerelease,
+                    forcePrereleaseFlag: true);
+                if (pre is not null && (best is null || pre.Version > best.Version))
+                {
+                    best = pre;
+                }
+            }
+
+            return best;
+        }
+
+        return EvaluateSingleManifest(
+            manifest,
+            currentVersion,
+            architectureRid,
+            distributionKind,
+            includePrerelease,
+            forcePrereleaseFlag: false);
+    }
+
+    private UpdateInfo? EvaluateSingleManifest(
+        UpdateManifestDto manifest,
+        SemanticVersion currentVersion,
+        string architectureRid,
+        AppDistributionKind distributionKind,
+        bool includePrerelease,
+        bool forcePrereleaseFlag)
+    {
         if (!SemanticVersion.TryParse(manifest.Version ?? manifest.Tag, out var version) || version is null)
         {
             return null;
         }
 
-        var includePrerelease = channel switch
-        {
-            UpdateChannel.Prerelease => true,
-            UpdateChannel.Stable => false,
-            _ => currentVersion.IsPrerelease,
-        };
-
-        var isPrerelease = manifest.Prerelease || version.IsPrerelease;
+        var isPrerelease = forcePrereleaseFlag || manifest.Prerelease || version.IsPrerelease;
         if (!includePrerelease && isPrerelease)
         {
             return null;
@@ -288,6 +346,14 @@ public sealed class GitHubReleaseClient
             ExpectedSha256: expectedSha256);
     }
 
+    private static bool ShouldIncludePrerelease(SemanticVersion currentVersion, UpdateChannel channel) =>
+        channel switch
+        {
+            UpdateChannel.Prerelease => true,
+            UpdateChannel.Stable => false,
+            _ => currentVersion.IsPrerelease,
+        };
+
     private async Task<UpdateInfo?> EvaluateReleasesAsync(
         IReadOnlyList<GitHubReleaseDto> releases,
         SemanticVersion currentVersion,
@@ -296,12 +362,7 @@ public sealed class GitHubReleaseClient
         UpdateChannel channel,
         CancellationToken ct)
     {
-        var includePrerelease = channel switch
-        {
-            UpdateChannel.Prerelease => true,
-            UpdateChannel.Stable => false,
-            _ => currentVersion.IsPrerelease,
-        };
+        var includePrerelease = ShouldIncludePrerelease(currentVersion, channel);
 
         (SemanticVersion Version, GitHubReleaseDto Release, GitHubAssetDto Asset)? best = null;
 
