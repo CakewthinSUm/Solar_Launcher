@@ -47,6 +47,9 @@ public static class SolarServiceCollectionExtensions
 
         services.AddSingleton<IGameDownloader, GameDownloader>();
         services.AddSingleton<IGameLauncher, GameLauncher>();
+        services.AddSingleton<ICrashAnalyzer, CrashAnalyzer>();
+        services.AddSingleton<ICrashReportExporter, CrashReportExporter>();
+        services.AddSingleton<IGameProcessManager, GameProcessManager>();
         services.AddSingleton<LaunchContextFactory>();
         services.AddSingleton<IGameLaunchService, GameLaunchService>();
 

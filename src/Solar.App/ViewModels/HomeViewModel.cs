@@ -94,6 +94,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     private readonly MinecraftPaths _paths;
     private readonly IDialogService _dialogs;
     private readonly TaskbarProgressService _taskbar;
+    private readonly GameProcessCoordinator _processCoordinator;
     private readonly ILogger<HomeViewModel> _logger;
 
     private CancellationTokenSource? _launchCts;
@@ -188,6 +189,10 @@ public sealed partial class HomeViewModel : ViewModelBase
     private string _launchErrorMessage = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasLastCrashAnalysis))]
+    private CrashAnalysisResult? _lastCrashAnalysis;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLaunchRunning))]
     [NotifyPropertyChangedFor(nameof(IsLaunchSucceeded))]
     [NotifyPropertyChangedFor(nameof(IsLaunchFailed))]
@@ -217,6 +222,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         MinecraftPaths paths,
         IDialogService dialogs,
         TaskbarProgressService taskbar,
+        GameProcessCoordinator processCoordinator,
         ILogger<HomeViewModel> logger)
     {
         _versions = versions;
@@ -230,6 +236,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         _paths = paths;
         _dialogs = dialogs;
         _taskbar = taskbar;
+        _processCoordinator = processCoordinator;
         _logger = logger;
     }
 
@@ -291,6 +298,8 @@ public sealed partial class HomeViewModel : ViewModelBase
     public bool HasLaunchStats => !string.IsNullOrWhiteSpace(LaunchStats);
 
     public bool HasLaunchError => !string.IsNullOrWhiteSpace(LaunchErrorMessage);
+
+    public bool HasLastCrashAnalysis => LastCrashAnalysis is not null;
 
     public bool IsLaunchRunning => LaunchResult == LaunchOutcome.Running;
 
@@ -867,7 +876,7 @@ public sealed partial class HomeViewModel : ViewModelBase
 
         try
         {
-            var process = await _launchService.LaunchAsync(
+            var session = await _launchService.LaunchSessionAsync(
                 instance, downloadProgress, stageProgress, token);
 
             tracker.Complete();
@@ -877,14 +886,12 @@ public sealed partial class HomeViewModel : ViewModelBase
             // 成功态停留一会儿再缩回按钮
             ScheduleAutoCollapse(tracker, TimeSpan.FromSeconds(2.5));
 
-            // 进程起来不等于窗口已经出现，设置里的“最小化/关闭启动器”等窗口出来再执行。
-            // 不 await：启动流程到此结束，按钮要立刻恢复可用；退出后统一释放 Process 句柄。
+            // 窗口出现判定已在 LaunchSessionAsync 内完成，直接按设置处理启动器窗口
             var afterLaunch = _settings.Current.AfterLaunchAction;
-            var afterLaunchTask = afterLaunch != AfterLaunchAction.Nothing
-                ? ApplyAfterLaunchActionAsync(process, afterLaunch)
-                : Task.CompletedTask;
-
-            _ = ObserveProcessLifetimeAsync(process, instance.Name, afterLaunchTask);
+            if (afterLaunch != AfterLaunchAction.Nothing)
+            {
+                ApplyAfterLaunchAction(afterLaunch);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -892,9 +899,19 @@ public sealed partial class HomeViewModel : ViewModelBase
             SyncLaunchState(force: true);
             ScheduleAutoCollapse(tracker, TimeSpan.FromSeconds(1.5));
         }
+        catch (GameLaunchException ex)
+        {
+            _logger.LogError(ex, "启动版本 {Name} 失败", instance.Name);
+            LastCrashAnalysis = ex.CrashAnalysis;
+            tracker.Fail(ex.CrashAnalysis is { } analysis
+                ? $"{analysis.Title}：{analysis.Summary}"
+                : ex.Message);
+            SyncLaunchState(force: true);
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "启动版本 {Name} 失败", instance.Name);
+            LastCrashAnalysis = null;
             tracker.Fail(ex.Message);
             SyncLaunchState(force: true);
             // 错误直接显示在卡片里，不再弹模态框挡住进度详情
@@ -908,114 +925,71 @@ public sealed partial class HomeViewModel : ViewModelBase
         }
     }
 
-    /// <summary>
-    /// 等游戏窗口真的出现，再按设置最小化或关闭启动器。
-    /// <para>
-    /// 只看进程是否启动成功是不够的：Java 初始化、加载模组都发生在窗口出来之前，
-    /// 这时就把启动器收起来，用户既看不到启动进度，也看不到启动失败的报错。
-    /// </para>
-    /// </summary>
-    private async Task ApplyAfterLaunchActionAsync(Process process, AfterLaunchAction action)
+    [RelayCommand]
+    private async Task ShowLastCrashAnalysisAsync()
     {
+        if (LastCrashAnalysis is not { } analysis)
+        {
+            return;
+        }
+
+        await _processCoordinator.ShowCrashReportAsync(analysis);
+    }
+
+    [RelayCommand]
+    private async Task ExportLastCrashLogsAsync()
+    {
+        if (LastCrashAnalysis is not { } analysis)
+        {
+            return;
+        }
+
         try
         {
-            if (!await WaitForGameWindowAsync(process).ConfigureAwait(false))
+            var path = await _processCoordinator.ExportCrashReportInteractiveAsync(analysis);
+            if (!string.IsNullOrWhiteSpace(path))
             {
-                // 窗口出现前进程就退出了，多半是启动失败：保持启动器可见，方便排查
-                _logger.LogWarning("游戏窗口未出现，跳过启动器窗口处理");
-                return;
+                StatusMessage = $"已导出崩溃日志包：{path}";
             }
-
-            if (App.MainWindow is not { } window)
-            {
-                return;
-            }
-
-            // 窗口操作必须在 UI 线程上做；主窗口可能在等待期间已关闭，lambda 内必须兜底捕获
-            window.DispatcherQueue.TryEnqueue(() =>
-            {
-                try
-                {
-                    switch (action)
-                    {
-                        case AfterLaunchAction.Minimize:
-                            if (window.AppWindow?.Presenter is OverlappedPresenter presenter)
-                            {
-                                presenter.Minimize();
-                            }
-
-                            break;
-
-                        case AfterLaunchAction.Close:
-                            window.Close();
-                            break;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "游戏启动后处理启动器窗口失败");
-                }
-            });
         }
         catch (Exception ex)
         {
-            // 收起窗口失败不该影响已经启动的游戏
-            _logger.LogWarning(ex, "游戏启动后处理启动器窗口失败");
+            _logger.LogError(ex, "导出崩溃日志包失败");
+            ErrorMessage = $"导出日志包失败：{ex.Message}";
         }
     }
 
-    private async Task ObserveProcessLifetimeAsync(Process process, string versionName, Task afterLaunchTask)
+    private void ApplyAfterLaunchAction(AfterLaunchAction action)
     {
-        try
+        if (App.MainWindow is not { } window)
         {
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            _logger.LogInformation("游戏进程已退出: {Name}", versionName);
+            return;
         }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "等待游戏进程退出失败: {Name}", versionName);
-        }
-        finally
+
+        window.DispatcherQueue.TryEnqueue(() =>
         {
             try
             {
-                await afterLaunchTask.ConfigureAwait(false);
-            }
-            catch
-            {
-            }
-
-            process.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// 轮询到游戏进程建出主窗口为止；进程退出则返回 false。
-    /// 不设超时：大型整合包几十秒才出窗口很常见，提前放弃等于设置失效。
-    /// 循环随进程结束自然退出，且每次启动只跑一次。
-    /// </summary>
-    private static async Task<bool> WaitForGameWindowAsync(Process process)
-    {
-        while (!process.HasExited)
-        {
-            try
-            {
-                process.Refresh();
-                if (process.MainWindowHandle != IntPtr.Zero)
+                switch (action)
                 {
-                    return true;
+                    case AfterLaunchAction.Minimize:
+                        if (window.AppWindow?.Presenter is OverlappedPresenter presenter)
+                        {
+                            presenter.Minimize();
+                        }
+
+                        break;
+
+                    case AfterLaunchAction.Close:
+                        window.Close();
+                        break;
                 }
             }
-            catch (InvalidOperationException)
+            catch (Exception ex)
             {
-                // 刚好在这一刻退出，与上面的 HasExited 同理
-                return false;
+                _logger.LogWarning(ex, "游戏启动后处理启动器窗口失败");
             }
-
-            await Task.Delay(250).ConfigureAwait(false);
-        }
-
-        return false;
+        });
     }
 
     [RelayCommand]
@@ -1060,6 +1034,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         LaunchDetail = "";
         LaunchStats = "";
         LaunchErrorMessage = "";
+        LastCrashAnalysis = null;
         _lastUiSyncTimestamp = 0;
     }
 

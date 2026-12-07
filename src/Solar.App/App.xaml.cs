@@ -69,6 +69,7 @@ public partial class App : Application
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<TaskbarProgressService>();
         services.AddSingleton<AppUpdateCoordinator>();
+        services.AddSingleton<GameProcessCoordinator>();
 
         services.AddTransient<HomeViewModel>();
         services.AddTransient<VersionsViewModel>();

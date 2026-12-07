@@ -38,6 +38,9 @@ public interface IDialogService
         string primaryText = "确定",
         string closeText = "取消",
         bool defaultChecked = false);
+
+    /// <summary>通过全局对话框互斥锁展示自定义 ContentDialog，避免并发弹出崩溃。</summary>
+    Task<ContentDialogResult> ShowCustomAsync(ContentDialog dialog);
 }
 
 public sealed class DialogService : IDialogService
@@ -127,6 +130,8 @@ public sealed class DialogService : IDialogService
         var result = await ShowAsync(dialog);
         return (result == ContentDialogResult.Primary, checkBox.IsChecked == true);
     }
+
+    public Task<ContentDialogResult> ShowCustomAsync(ContentDialog dialog) => ShowAsync(dialog);
 
     private static ContentDialog CreateDialog(string title, string message, string primaryText, string? closeText = null) => new()
     {

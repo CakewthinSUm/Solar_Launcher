@@ -4,18 +4,24 @@ using Solar.Core.Paths;
 
 namespace Solar.Core.Launch;
 
-/// <summary>一次启动的结果：游戏进程与它正在写的日志文件。</summary>
-public sealed record LaunchedGame(Process Process, string LogPath);
+/// <summary>一次启动的结果：游戏进程、日志文件以及标准输出/错误流刷写完成信号。</summary>
+public sealed record LaunchedGame(Process Process, string LogPath, Task OutputCompleted)
+{
+    public LaunchedGame(Process process, string logPath)
+        : this(process, logPath, Task.CompletedTask)
+    {
+    }
+}
 
 public interface IGameLauncher
 {
     /// <summary>启动游戏进程。调用方负责等待窗口出现与退出。</summary>
-    LaunchedGame Start(LaunchContext context);
+    LaunchedGame Start(LaunchContext context, Action<GameLogEntry>? onLogLine = null);
 }
 
 public sealed class GameLauncher(AppPaths paths, ILogger<GameLauncher> logger) : IGameLauncher
 {
-    public LaunchedGame Start(LaunchContext context)
+    public LaunchedGame Start(LaunchContext context, Action<GameLogEntry>? onLogLine = null)
     {
         var builder = new ArgumentBuilder();
         var jvmArguments = builder.BuildJvmArguments(context);
@@ -48,6 +54,7 @@ public sealed class GameLauncher(AppPaths paths, ILogger<GameLauncher> logger) :
         logger.LogInformation("启动游戏，日志: {LogPath}", logPath);
 
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+        var outputCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // 游戏输出可能很多，必须异步写盘，否则管道写满会让进程卡住。
         // stdout 与 stderr 并发回调，需要加锁串行写入，并在两条流都收到 EOF (e.Data == null) 后才关闭日志流，
@@ -57,8 +64,10 @@ public sealed class GameLauncher(AppPaths paths, ILogger<GameLauncher> logger) :
         var openStreams = 2;
         var disposed = false;
 
-        void HandleOutput(string? line)
+        void HandleOutput(string? line, GameLogSource source)
         {
+            GameLogEntry? entry = null;
+
             lock (logLock)
             {
                 if (disposed)
@@ -79,14 +88,24 @@ public sealed class GameLauncher(AppPaths paths, ILogger<GameLauncher> logger) :
                         catch
                         {
                         }
+                        finally
+                        {
+                            outputCompleted.TrySetResult();
+                        }
                     }
 
                     return;
                 }
 
+                var safeLine = !string.IsNullOrWhiteSpace(context.AccessToken)
+                               && context.AccessToken.Length >= 16
+                               && line.Contains(context.AccessToken, StringComparison.Ordinal)
+                    ? line.Replace(context.AccessToken, "[REDACTED]", StringComparison.Ordinal)
+                    : line;
+
                 try
                 {
-                    logWriter.WriteLine(line);
+                    logWriter.WriteLine(safeLine);
                 }
                 catch (ObjectDisposedException)
                 {
@@ -94,11 +113,28 @@ public sealed class GameLauncher(AppPaths paths, ILogger<GameLauncher> logger) :
                 catch (IOException)
                 {
                 }
+
+                entry = new GameLogEntry(
+                    DateTimeOffset.Now,
+                    GameLogParser.DetectLevel(safeLine, source),
+                    source,
+                    safeLine);
+            }
+
+            if (entry is not null && onLogLine is not null)
+            {
+                try
+                {
+                    onLogLine(entry);
+                }
+                catch
+                {
+                }
             }
         }
 
-        process.OutputDataReceived += (_, e) => HandleOutput(e.Data);
-        process.ErrorDataReceived += (_, e) => HandleOutput(e.Data);
+        process.OutputDataReceived += (_, e) => HandleOutput(e.Data, GameLogSource.StandardOutput);
+        process.ErrorDataReceived += (_, e) => HandleOutput(e.Data, GameLogSource.StandardError);
 
         try
         {
@@ -121,6 +157,7 @@ public sealed class GameLauncher(AppPaths paths, ILogger<GameLauncher> logger) :
                 }
             }
 
+            outputCompleted.TrySetResult();
             process.Dispose();
             throw;
         }
@@ -130,6 +167,6 @@ public sealed class GameLauncher(AppPaths paths, ILogger<GameLauncher> logger) :
             process.Id,
             context.JavaPath);
 
-        return new LaunchedGame(process, logPath);
+        return new LaunchedGame(process, logPath, outputCompleted.Task);
     }
 }

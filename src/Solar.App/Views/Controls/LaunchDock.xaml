@@ -159,10 +159,23 @@
                             IsOpen="{x:Bind ViewModel.HasLaunchError, Mode=OneWay}"
                             Message="{x:Bind ViewModel.LaunchErrorMessage, Mode=OneWay}"
                             Severity="Error" />
-                        <Button
+                        <StackPanel
                             HorizontalAlignment="Right"
-                            Command="{x:Bind ViewModel.LaunchCommand, Mode=OneWay}"
-                            Content="重试" />
+                            Orientation="Horizontal"
+                            Spacing="8">
+                            <Button
+                                Command="{x:Bind ViewModel.ExportLastCrashLogsCommand, Mode=OneWay}"
+                                Content="导出日志包"
+                                Visibility="{x:Bind ViewModel.HasLastCrashAnalysis, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                            <Button
+                                Command="{x:Bind ViewModel.ShowLastCrashAnalysisCommand, Mode=OneWay}"
+                                Content="查看崩溃分析"
+                                Visibility="{x:Bind ViewModel.HasLastCrashAnalysis, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                            <Button
+                                Command="{x:Bind ViewModel.LaunchCommand, Mode=OneWay}"
+                                Content="重试"
+                                Style="{StaticResource AccentButtonStyle}" />
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- 横向步骤条 -->
