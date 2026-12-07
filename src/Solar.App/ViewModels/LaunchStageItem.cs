@@ -30,7 +30,14 @@ public sealed partial class LaunchStageItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsDone))]
     [NotifyPropertyChangedFor(nameof(IsFailed))]
     [NotifyPropertyChangedFor(nameof(IsCanceled))]
+    [NotifyPropertyChangedFor(nameof(IsConnectorDone))]
     private LaunchStageState _state = LaunchStageState.Pending;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowTitle))]
+    private bool _isCompact;
+
+    public bool ShowTitle => !IsCompact;
 
     public bool IsPending => State == LaunchStageState.Pending;
 
@@ -41,4 +48,6 @@ public sealed partial class LaunchStageItem : ObservableObject
     public bool IsFailed => State == LaunchStageState.Failed;
 
     public bool IsCanceled => State == LaunchStageState.Canceled;
+
+    public bool IsConnectorDone => HasConnector && IsDone;
 }
