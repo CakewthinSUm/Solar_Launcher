@@ -9,6 +9,14 @@ using Solar.Core.Versions;
 
 namespace Solar.App.ViewModels;
 
+/// <summary>内容管理页按启用状态筛选的选项。</summary>
+public enum ContentStatusFilter
+{
+    All,
+    Enabled,
+    Disabled,
+}
+
 /// <summary>「管理」下四个外部资源分区的展示信息与导航键。</summary>
 public sealed record ContentSectionInfo(ContentKind Kind, string Key, string Title, string Description)
 {
@@ -42,6 +50,8 @@ public sealed partial class ContentListItemViewModel(ContentPack pack, bool canT
 
     public string ToggleButtonText => Pack.IsEnabled ? "禁用" : "启用";
 
+    public double RowOpacity => Pack.IsDisabled ? 0.55 : 1.0;
+
     public void Update(ContentPack updated)
     {
         Pack = updated;
@@ -51,6 +61,7 @@ public sealed partial class ContentListItemViewModel(ContentPack pack, bool canT
         OnPropertyChanged(nameof(IsDisabled));
         OnPropertyChanged(nameof(CanToggle));
         OnPropertyChanged(nameof(ToggleButtonText));
+        OnPropertyChanged(nameof(RowOpacity));
     }
 }
 
@@ -69,6 +80,11 @@ public sealed partial class ContentViewModel : ViewModelBase
     private readonly ILogger<ContentViewModel> _logger;
 
     private readonly List<ContentPack> _allPacks = [];
+    private readonly List<ContentListItemViewModel> _selectedItems = [];
+    private int _totalCount;
+    private int _enabledCount;
+    private int _toggleableEnabledCount;
+    private int _disabledCount;
     private bool _suppressVersionChange;
 
     [ObservableProperty]
@@ -78,6 +94,10 @@ public sealed partial class ContentViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(CanImportFiles))]
     [NotifyPropertyChangedFor(nameof(CanImportFolder))]
     [NotifyPropertyChangedFor(nameof(CanToggleEnabled))]
+    [NotifyPropertyChangedFor(nameof(CanEnableAll))]
+    [NotifyPropertyChangedFor(nameof(CanDisableAll))]
+    [NotifyPropertyChangedFor(nameof(CanEnableSelected))]
+    [NotifyPropertyChangedFor(nameof(CanDisableSelected))]
     [NotifyPropertyChangedFor(nameof(EmptyHint))]
     private ContentSectionInfo _section = ContentSectionInfo.All[0];
 
@@ -88,8 +108,16 @@ public sealed partial class ContentViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(ContentDirectory))]
     [NotifyPropertyChangedFor(nameof(CanImportFiles))]
     [NotifyPropertyChangedFor(nameof(CanImportFolder))]
+    [NotifyPropertyChangedFor(nameof(CanEnableAll))]
+    [NotifyPropertyChangedFor(nameof(CanDisableAll))]
+    [NotifyPropertyChangedFor(nameof(CanEnableSelected))]
+    [NotifyPropertyChangedFor(nameof(CanDisableSelected))]
     [NotifyPropertyChangedFor(nameof(EmptyHint))]
     private GameVersion? _activeVersion;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyHint))]
+    private ContentStatusFilter _statusFilter = ContentStatusFilter.All;
 
     [ObservableProperty]
     private string _activeFolderName = "";
@@ -145,6 +173,24 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     public bool CanToggleEnabled => Section.Kind is ContentKind.Mods or ContentKind.ResourcePacks or ContentKind.ShaderPacks;
 
+    public string AllFilterText => $"全部 ({_totalCount})";
+
+    public string EnabledFilterText => $"已启用 ({_enabledCount})";
+
+    public string DisabledFilterText => $"已禁用 ({_disabledCount})";
+
+    public int SelectedCount => _selectedItems.Count;
+
+    public bool HasSelection => _selectedItems.Count > 0;
+
+    public bool CanEnableSelected => CanToggleEnabled && HasActiveVersion && _selectedItems.Any(i => i.CanToggle && i.IsDisabled);
+
+    public bool CanDisableSelected => CanToggleEnabled && HasActiveVersion && _selectedItems.Any(i => i.CanToggle && i.IsEnabled);
+
+    public bool CanEnableAll => CanToggleEnabled && HasActiveVersion && _disabledCount > 0;
+
+    public bool CanDisableAll => CanToggleEnabled && HasActiveVersion && _toggleableEnabledCount > 0;
+
     public string EffectiveGameDirectory => ActiveVersion is { } version
         ? _paths.ResolveGameDirectory(version.Id, version.VersionIsolation)
         : "";
@@ -170,6 +216,11 @@ public sealed partial class ContentViewModel : ViewModelBase
                 return "没有匹配当前搜索条件的内容。";
             }
 
+            if (_allPacks.Count > 0 && CanToggleEnabled && StatusFilter != ContentStatusFilter.All)
+            {
+                return "当前筛选条件下没有内容。";
+            }
+
             return Section.Kind switch
             {
                 ContentKind.Mods => "mods 文件夹还是空的，点上方「导入文件」或去「下载 → Mod」安装。",
@@ -186,6 +237,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             Section = ContentSectionInfo.FromKey(key);
         }
 
+        StatusFilter = ContentStatusFilter.All;
         await InitializeAsync();
     }
 
@@ -260,6 +312,15 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
 
+    partial void OnStatusFilterChanged(ContentStatusFilter value) => ApplyFilter();
+
+    public void UpdateSelection(IReadOnlyList<ContentListItemViewModel> selected)
+    {
+        _selectedItems.Clear();
+        _selectedItems.AddRange(selected);
+        NotifySelectionChanged();
+    }
+
     /// <summary>刷新当前激活版本的该类内容列表。</summary>
     [RelayCommand]
     private void Load() => ReloadPacks();
@@ -271,6 +332,7 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         if (ActiveVersion is null)
         {
+            RefreshSummaryCounts();
             ApplyFilter();
             return;
         }
@@ -285,18 +347,56 @@ public sealed partial class ContentViewModel : ViewModelBase
             ErrorMessage = $"读取 {ContentFolders.GetFolderName(Section.Kind)} 失败：{ex.Message}";
         }
 
+        RefreshSummaryCounts();
         ApplyFilter();
+    }
+
+    private void RefreshSummaryCounts()
+    {
+        _totalCount = _allPacks.Count;
+        _enabledCount = _allPacks.Count(p => p.IsEnabled);
+        _toggleableEnabledCount = _allPacks.Count(p => !p.IsDirectory && p.IsEnabled);
+        _disabledCount = _allPacks.Count(p => p.IsDisabled);
+
+        OnPropertyChanged(nameof(AllFilterText));
+        OnPropertyChanged(nameof(EnabledFilterText));
+        OnPropertyChanged(nameof(DisabledFilterText));
+        OnPropertyChanged(nameof(CanEnableAll));
+        OnPropertyChanged(nameof(CanDisableAll));
+    }
+
+    private void NotifySelectionChanged()
+    {
+        OnPropertyChanged(nameof(SelectedCount));
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(CanEnableSelected));
+        OnPropertyChanged(nameof(CanDisableSelected));
     }
 
     private void ApplyFilter()
     {
         Items.Clear();
+        _selectedItems.Clear();
+        NotifySelectionChanged();
 
         var query = string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim();
         var canToggle = CanToggleEnabled;
 
         foreach (var pack in _allPacks)
         {
+            if (canToggle)
+            {
+                if (StatusFilter == ContentStatusFilter.Enabled && !pack.IsEnabled)
+                {
+                    continue;
+                }
+
+                if (StatusFilter == ContentStatusFilter.Disabled && !pack.IsDisabled)
+                {
+                    continue;
+                }
+            }
+
             if (query is not null
                 && !pack.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
                 && !pack.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
@@ -417,11 +517,97 @@ public sealed partial class ContentViewModel : ViewModelBase
             }
 
             item.Update(updated);
+            StatusMessage = updated.IsDisabled
+                ? $"已禁用 {updated.DisplayName}"
+                : $"已启用 {updated.DisplayName}";
+
+            if ((StatusFilter == ContentStatusFilter.Enabled && updated.IsDisabled)
+                || (StatusFilter == ContentStatusFilter.Disabled && updated.IsEnabled))
+            {
+                Items.Remove(item);
+                _selectedItems.Remove(item);
+                HasItems = Items.Count > 0;
+            }
+
+            RefreshSummaryCounts();
+            NotifySelectionChanged();
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "切换启用状态失败: {Path}", item.Pack.FullPath);
             ErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void EnableSelected() =>
+        SetEnabledBatch(_selectedItems.Where(i => i.CanToggle).Select(i => i.Pack).ToList(), enabled: true);
+
+    [RelayCommand]
+    private void DisableSelected() =>
+        SetEnabledBatch(_selectedItems.Where(i => i.CanToggle).Select(i => i.Pack).ToList(), enabled: false);
+
+    [RelayCommand]
+    private void EnableAll() =>
+        SetEnabledBatch(_allPacks.Where(p => !p.IsDirectory && p.IsDisabled).ToList(), enabled: true);
+
+    [RelayCommand]
+    private void DisableAll() =>
+        SetEnabledBatch(_allPacks.Where(p => !p.IsDirectory && p.IsEnabled).ToList(), enabled: false);
+
+    private void SetEnabledBatch(IReadOnlyList<ContentPack> targets, bool enabled)
+    {
+        if (ActiveVersion is null || !CanToggleEnabled || targets.Count == 0)
+        {
+            return;
+        }
+
+        ErrorMessage = null;
+        StatusMessage = null;
+
+        var gameDirectory = EffectiveGameDirectory;
+        var changed = 0;
+        var errors = new List<string>();
+
+        foreach (var pack in targets)
+        {
+            if (pack.IsDirectory || pack.IsEnabled == enabled)
+            {
+                continue;
+            }
+
+            try
+            {
+                var updated = _content.SetEnabled(Section.Kind, gameDirectory, pack, enabled);
+                var index = _allPacks.IndexOf(pack);
+                if (index >= 0)
+                {
+                    _allPacks[index] = updated;
+                }
+
+                changed++;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "批量切换启用状态失败: {Path}", pack.FullPath);
+                errors.Add($"{pack.DisplayName}：{ex.Message}");
+            }
+        }
+
+        RefreshSummaryCounts();
+        ApplyFilter();
+
+        if (changed > 0)
+        {
+            StatusMessage = $"已{(enabled ? "启用" : "禁用")} {changed} 项。";
+        }
+
+        if (errors.Count > 0)
+        {
+            var preview = string.Join("\n", errors.Take(3));
+            ErrorMessage = errors.Count > 3
+                ? $"{preview}\n另有 {errors.Count - 3} 项失败。"
+                : preview;
         }
     }
 
@@ -465,7 +651,10 @@ public sealed partial class ContentViewModel : ViewModelBase
             _content.Delete(Section.Kind, EffectiveGameDirectory, item.Pack);
             _allPacks.Remove(item.Pack);
             Items.Remove(item);
+            _selectedItems.Remove(item);
             HasItems = Items.Count > 0;
+            RefreshSummaryCounts();
+            NotifySelectionChanged();
             StatusMessage = $"已删除 {item.DisplayName}";
         }
         catch (Exception ex)

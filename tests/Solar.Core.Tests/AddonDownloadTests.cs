@@ -366,6 +366,59 @@ public class ContentInstallerTests : IDisposable
     }
 
     [Fact]
+    public async Task DisabledFileCountsAsInstalledAndIsReplacedOnOverwrite()
+    {
+        var downloader = new StubModDownloader();
+        var installer = new ModInstaller(_directories, downloader, NullLogger<ModInstaller>.Instance);
+
+        var file = new ModFile("sodium.jar", "https://x/sodium.jar", null, 10);
+        var modsDir = installer.GetContentDirectory(null, ModProjectType.Mod);
+        Directory.CreateDirectory(modsDir);
+        var disabledPath = Path.Combine(modsDir, "sodium.jar.disabled");
+        File.WriteAllText(disabledPath, "old-disabled");
+
+        Assert.True(installer.IsInstalled(null, ModProjectType.Mod, file));
+
+        var project = new ModProject
+        {
+            Source = ModSource.Modrinth,
+            Id = "sodium",
+            ProjectType = ModProjectType.Mod,
+            Title = "Sodium",
+        };
+        var version = new ModVersion
+        {
+            Source = ModSource.Modrinth,
+            Id = "v1",
+            ProjectId = "sodium",
+            Name = "v1",
+            File = file,
+        };
+        var plan = new ModInstallPlan(
+        [
+            new ModInstallItem(
+                project,
+                version,
+                ModDependencyKind.Required,
+                AlreadyInstalled: false,
+                IsAvailable: true),
+        ]);
+
+        var skippedResult = await installer.InstallAsync(null, ModProjectType.Mod, plan, overwrite: false);
+        Assert.Equal(0, skippedResult.Installed);
+        Assert.Equal(1, skippedResult.Skipped);
+        Assert.Empty(downloader.Downloaded);
+        Assert.True(File.Exists(disabledPath));
+
+        var overwriteResult = await installer.InstallAsync(null, ModProjectType.Mod, plan, overwrite: true);
+        Assert.Equal(1, overwriteResult.Installed);
+        Assert.Equal(0, overwriteResult.Skipped);
+        Assert.Single(downloader.Downloaded, "sodium.jar");
+        Assert.True(File.Exists(Path.Combine(modsDir, "sodium.jar")));
+        Assert.False(File.Exists(disabledPath));
+    }
+
+    [Fact]
     public void Sha1MismatchIsDetected()
     {
         var path = Path.Combine(_root, "verify.bin");
@@ -394,6 +447,19 @@ public class ContentInstallerTests : IDisposable
         public Task LoadAsync(CancellationToken ct = default) => Task.CompletedTask;
 
         public Task SaveAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class StubModDownloader : IModFileDownloader
+    {
+        public List<string> Downloaded { get; } = [];
+
+        public Task DownloadAsync(ModFile file, string targetPath, CancellationToken ct = default)
+        {
+            Downloaded.Add(file.FileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+            File.WriteAllText(targetPath, "new-enabled");
+            return Task.CompletedTask;
+        }
     }
 }
 

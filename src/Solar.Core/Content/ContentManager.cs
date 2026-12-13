@@ -54,8 +54,6 @@ public interface IContentManager
 /// </summary>
 public sealed class ContentManager(MinecraftPaths paths) : IContentManager
 {
-    private const string DisabledSuffix = ".disabled";
-
     public string GetContentDirectory(ContentKind kind) =>
         GetContentDirectory(kind, paths.MinecraftRoot);
 
@@ -292,8 +290,8 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         }
 
         var targetPath = enabled
-            ? pack.FullPath[..^DisabledSuffix.Length]
-            : pack.FullPath + DisabledSuffix;
+            ? pack.FullPath[..^ContentPack.DisabledSuffix.Length]
+            : pack.FullPath + ContentPack.DisabledSuffix;
 
         if (File.Exists(targetPath) || Directory.Exists(targetPath))
         {
@@ -366,16 +364,32 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
 
     /// <summary>
     /// 各类型认的文件后缀。mods 里放的是 jar；资源包与光影包是 zip。
+    /// 若带 <c>.disabled</c> 后缀，会剥掉后校验真实扩展名，避免把无关的 <c>.txt.disabled</c> 混进列表。
     /// 允许列表之外的文件（例如 Forge 的 .txt 说明）不显示，避免列表被杂物塞满。
     /// </summary>
     private static bool IsPackFile(ContentKind kind, string path)
     {
-        var extension = Path.GetExtension(path).ToLowerInvariant();
+        var fileName = Path.GetFileName(path);
+        if (string.IsNullOrEmpty(fileName))
+        {
+            return false;
+        }
+
+        if (fileName.EndsWith(ContentPack.DisabledSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            fileName = fileName[..^ContentPack.DisabledSuffix.Length];
+            if (string.IsNullOrEmpty(fileName))
+            {
+                return false;
+            }
+        }
+
+        var extension = Path.GetExtension(fileName).ToLowerInvariant();
         return kind switch
         {
-            ContentKind.Mods => extension is ".jar" or ".zip" or ".disabled",
+            ContentKind.Mods => extension is ".jar" or ".zip",
             ContentKind.Saves => false,
-            _ => extension is ".zip" or ".disabled",
+            _ => extension is ".zip",
         };
     }
 
