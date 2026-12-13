@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
@@ -16,9 +18,13 @@ public sealed partial class SettingsViewModel : ViewModelBase
     private readonly ISettingsService _settings;
     private readonly IMinecraftFolderService _folders;
     private readonly IJavaDetector _javaDetector;
+    private readonly IJavaDownloadService _javaDownloadService;
     private readonly IMemoryAllocationService _memory;
     private readonly IDialogService _dialogs;
     private readonly AppPaths _paths;
+
+    private bool _syncingJavaSelection;
+    private CancellationTokenSource? _javaDownloadCts;
 
     /// <summary>换源后要清掉磁盘缓存与主机健康记录，否则还会拿到旧源的内容或沿用旧源的降级状态。</summary>
     private readonly ModCache _modCache;
@@ -54,6 +60,21 @@ public sealed partial class SettingsViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _javaPath = "";
+
+    [ObservableProperty]
+    private bool _autoDownloadJava = true;
+
+    [ObservableProperty]
+    private JavaChoiceItem? _selectedJavaChoice;
+
+    [ObservableProperty]
+    private bool _isDownloadingJava;
+
+    [ObservableProperty]
+    private string _javaDownloadStatus = "";
+
+    [ObservableProperty]
+    private double _javaDownloadProgress;
 
     [ObservableProperty]
     private string _extraJvmArguments = "";
@@ -110,6 +131,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         ISettingsService settings,
         IMinecraftFolderService folders,
         IJavaDetector javaDetector,
+        IJavaDownloadService javaDownloadService,
         IMemoryAllocationService memory,
         IDialogService dialogs,
         AppPaths paths,
@@ -121,6 +143,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _settings = settings;
         _folders = folders;
         _javaDetector = javaDetector;
+        _javaDownloadService = javaDownloadService;
         _memory = memory;
         _dialogs = dialogs;
         _paths = paths;
@@ -129,9 +152,16 @@ public sealed partial class SettingsViewModel : ViewModelBase
         Updates = updates;
         _logger = logger;
 
+        RebuildJavaLists([]);
         LoadFromSettings();
         RefreshMemoryInfo();
     }
+
+    public ObservableCollection<JavaChoiceItem> JavaChoices { get; } = [];
+
+    public ObservableCollection<JavaRuntimeItem> DetectedJavaItems { get; } = [];
+
+    public bool HasDetectedJavas => DetectedJavaItems.Count > 0;
 
     public AppUpdateCoordinator Updates { get; }
 
@@ -201,6 +231,11 @@ public sealed partial class SettingsViewModel : ViewModelBase
             and not nameof(SystemMemoryText)
             and not nameof(AutoMemoryPreview)
             and not nameof(EffectiveMinecraftDirectory)
+            and not nameof(SelectedJavaChoice)
+            and not nameof(IsDownloadingJava)
+            and not nameof(JavaDownloadStatus)
+            and not nameof(JavaDownloadProgress)
+            and not nameof(HasDetectedJavas)
             and not nameof(ErrorMessage)
             and not nameof(StatusMessage))
         {
@@ -222,6 +257,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                    || MemoryAllocator.Clamp(MaxMemoryMb) != saved.MaxMemoryMb
                    || MinecraftDirectoryChanged
                    || NullIfBlank(JavaPath) != saved.JavaPath
+                   || AutoDownloadJava != saved.AutoDownloadJava
                    || (NullIfBlank(ExtraJvmArguments) ?? "") != saved.ExtraJvmArguments
                    || (NullIfBlank(ExtraGameArguments) ?? "") != saved.ExtraGameArguments
                    || NormalizedVersionManifestUrl != saved.VersionManifestUrl
@@ -272,7 +308,17 @@ public sealed partial class SettingsViewModel : ViewModelBase
     {
         MemoryModeIndex = s.MemoryAllocationMode == MemoryAllocationMode.Manual ? 1 : 0;
         MaxMemoryMb = MemoryAllocator.Clamp(s.MaxMemoryMb);
-        JavaPath = s.JavaPath ?? "";
+        _syncingJavaSelection = true;
+        try
+        {
+            JavaPath = s.JavaPath ?? "";
+            SyncSelectedJavaChoiceFromPath();
+        }
+        finally
+        {
+            _syncingJavaSelection = false;
+        }
+        AutoDownloadJava = s.AutoDownloadJava;
         ExtraJvmArguments = s.ExtraJvmArguments ?? "";
         ExtraGameArguments = s.ExtraGameArguments ?? "";
         MinecraftDirectory = s.MinecraftDirectory ?? "";
@@ -460,16 +506,53 @@ public sealed partial class SettingsViewModel : ViewModelBase
         return true;
     }
 
+    partial void OnJavaPathChanged(string value)
+    {
+        if (_syncingJavaSelection)
+        {
+            return;
+        }
+
+        _syncingJavaSelection = true;
+        try
+        {
+            SyncSelectedJavaChoiceFromPath();
+        }
+        finally
+        {
+            _syncingJavaSelection = false;
+        }
+    }
+
+    partial void OnSelectedJavaChoiceChanged(JavaChoiceItem? value)
+    {
+        if (_syncingJavaSelection || value is null)
+        {
+            return;
+        }
+
+        _syncingJavaSelection = true;
+        try
+        {
+            JavaPath = value.Value;
+        }
+        finally
+        {
+            _syncingJavaSelection = false;
+        }
+    }
+
     [RelayCommand]
     private async Task DetectJavaAsync()
     {
         try
         {
             IsBusy = true;
-            var runtimes = await _javaDetector.DetectAsync();
+            var runtimes = await _javaDetector.DetectAsync(forceRefresh: true);
+            RebuildJavaLists(runtimes);
             DetectedJava = runtimes.Count == 0
-                ? "未检测到 Java，请手动指定 java.exe 路径"
-                : string.Join("；", runtimes.Select(r => r.ToString()));
+                ? "未检测到 Java，可开启自动下载或手动导入 java.exe"
+                : $"已检测到 {runtimes.Count} 个 Java：" + string.Join("；", runtimes.Select(r => r.ToString()));
         }
         catch (Exception ex)
         {
@@ -479,6 +562,243 @@ public sealed partial class SettingsViewModel : ViewModelBase
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    /// <summary>导入一个 java.exe 并持久化保存到自定义 Java 列表。</summary>
+    [RelayCommand]
+    private async Task ImportJavaAsync()
+    {
+        if (App.MainWindow is not { } window)
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id)
+            {
+                CommitButtonText = "导入 Java",
+            };
+            picker.FileTypeFilter.Add(".exe");
+
+            var result = await picker.PickSingleFileAsync();
+            if (string.IsNullOrEmpty(result?.Path))
+            {
+                return;
+            }
+
+            IsBusy = true;
+            var probed = await _javaDetector.ProbeAsync(result.Path);
+            if (probed is null)
+            {
+                await _dialogs.ShowMessageAsync(
+                    "无效的 Java 可执行文件",
+                    "未能识别所选文件的 Java 版本，请确认选择的是有效的 java.exe 或 javaw.exe。");
+                return;
+            }
+
+            var customList = _settings.Current.CustomJavaPaths;
+            if (!customList.Any(p => string.Equals(p, probed.Path, StringComparison.OrdinalIgnoreCase)))
+            {
+                customList.Add(probed.Path);
+                await _settings.SaveAsync();
+                _javaDetector.InvalidateCache();
+            }
+
+            await DetectJavaAsync();
+            StatusMessage = $"已导入 {probed.DisplayName}";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "导入 Java 失败");
+            await _dialogs.ShowMessageAsync("导入 Java 失败", ex.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>按大版本或组件名下载 Mojang 官方 Java 运行时。</summary>
+    [RelayCommand]
+    private async Task DownloadJavaAsync(string? majorOrComponent)
+    {
+        if (IsDownloadingJava || string.IsNullOrWhiteSpace(majorOrComponent))
+        {
+            return;
+        }
+
+        _javaDownloadCts?.Cancel();
+        _javaDownloadCts?.Dispose();
+        _javaDownloadCts = new CancellationTokenSource();
+        var ct = _javaDownloadCts.Token;
+
+        try
+        {
+            ErrorMessage = null;
+            StatusMessage = null;
+            IsDownloadingJava = true;
+            JavaDownloadProgress = 0;
+            JavaDownloadStatus = "正在获取 Mojang 官方 Java 清单…";
+
+            var progress = new Progress<JavaDownloadProgress>(p =>
+            {
+                JavaDownloadProgress = p.Ratio * 100;
+                JavaDownloadStatus = p.TotalFiles > 0
+                    ? $"正在下载 {p.CurrentFile}（{p.CompletedFiles}/{p.TotalFiles}）"
+                    : $"正在准备 {p.CurrentFile}…";
+            });
+
+            JavaRuntime runtime = majorOrComponent.Trim() switch
+            {
+                "8" => await _javaDownloadService.DownloadForRequirementAsync(
+                    new JavaRequirement(8, 8, "jre-legacy"), progress, ct),
+                "17" => await _javaDownloadService.DownloadForRequirementAsync(
+                    new JavaRequirement(17, 17, "java-runtime-gamma"), progress, ct),
+                "21" => await _javaDownloadService.DownloadForRequirementAsync(
+                    new JavaRequirement(21, 21, "java-runtime-delta"), progress, ct),
+                "25" => await _javaDownloadService.DownloadForRequirementAsync(
+                    new JavaRequirement(25, null, "java-runtime-epsilon"), progress, ct),
+                var component => await _javaDownloadService.DownloadAsync(component, progress, ct),
+            };
+
+            JavaDownloadProgress = 100;
+            JavaDownloadStatus = $"下载完成：{runtime.DisplayName}";
+            await DetectJavaAsync();
+            StatusMessage = $"已下载并就绪：{runtime.DisplayName}";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "已取消 Java 下载";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "下载 Java 失败: {Target}", majorOrComponent);
+            ErrorMessage = "下载 Java 失败：" + ex.Message;
+        }
+        finally
+        {
+            IsDownloadingJava = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelJavaDownload() => _javaDownloadCts?.Cancel();
+
+    private void RebuildJavaLists(IReadOnlyList<JavaRuntime> runtimes)
+    {
+        _syncingJavaSelection = true;
+        try
+        {
+            JavaChoices.Clear();
+            JavaChoices.Add(new JavaChoiceItem(
+                "",
+                "自动选择合适的 Java（推荐）",
+                "启动时按游戏与加载器版本自动匹配最稳定的 Java"));
+
+            foreach (var runtime in runtimes)
+            {
+                JavaChoices.Add(new JavaChoiceItem(runtime.Path, runtime.DisplayName, runtime.Path));
+            }
+
+            DetectedJavaItems.Clear();
+            foreach (var runtime in runtimes)
+            {
+                DetectedJavaItems.Add(new JavaRuntimeItem(
+                    runtime,
+                    OpenJavaFolder,
+                    RemoveCustomJavaAsync,
+                    DeleteManagedJavaAsync));
+            }
+
+            OnPropertyChanged(nameof(HasDetectedJavas));
+            SyncSelectedJavaChoiceFromPath();
+        }
+        finally
+        {
+            _syncingJavaSelection = false;
+        }
+    }
+
+    private void SyncSelectedJavaChoiceFromPath()
+    {
+        var current = NullIfBlank(JavaPath) ?? "";
+        SelectedJavaChoice = JavaChoices.FirstOrDefault(c =>
+            string.Equals(c.Value, current, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void OpenJavaFolder(JavaRuntimeItem item)
+    {
+        var dir = Path.GetDirectoryName(item.Path);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"")
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "打开 Java 目录失败: {Dir}", dir);
+        }
+    }
+
+    private async Task RemoveCustomJavaAsync(JavaRuntimeItem item)
+    {
+        try
+        {
+            var removed = _settings.Current.CustomJavaPaths.RemoveAll(p =>
+                string.Equals(p.Trim(), item.Path, StringComparison.OrdinalIgnoreCase)) > 0;
+            if (!removed)
+            {
+                return;
+            }
+
+            await _settings.SaveAsync();
+            _javaDetector.InvalidateCache();
+            await DetectJavaAsync();
+            StatusMessage = $"已从列表中移除：{item.Title}";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "移除自定义 Java 失败");
+            ErrorMessage = "移除失败：" + ex.Message;
+        }
+    }
+
+    private async Task DeleteManagedJavaAsync(JavaRuntimeItem item)
+    {
+        var componentDir = Path.GetDirectoryName(Path.GetDirectoryName(item.Path)) ?? item.Path;
+        if (!await _dialogs.ShowConfirmAsync(
+                "删除托管 Java",
+                $"确定要删除由启动器下载的 {item.Title} 吗？\n目录：{componentDir}",
+                "删除",
+                "取消"))
+        {
+            return;
+        }
+
+        try
+        {
+            await _javaDownloadService.DeleteManagedRuntimeAsync(item.Runtime);
+            if (string.Equals(NullIfBlank(JavaPath), item.Path, StringComparison.OrdinalIgnoreCase))
+            {
+                JavaPath = "";
+            }
+
+            await DetectJavaAsync();
+            StatusMessage = $"已删除托管 Java：{item.Title}";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "删除托管 Java 失败");
+            ErrorMessage = "删除失败：" + ex.Message;
         }
     }
 
@@ -530,6 +850,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.MaxMemoryMb,
             s.MinecraftDirectory,
             s.JavaPath,
+            s.AutoDownloadJava,
             s.ExtraJvmArguments,
             s.ExtraGameArguments,
             s.VersionManifestUrl,
@@ -549,6 +870,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         s.MaxMemoryMb = MemoryAllocator.Clamp(MaxMemoryMb);
         s.MinecraftDirectory = minecraftDirectory;
         s.JavaPath = NullIfBlank(JavaPath);
+        s.AutoDownloadJava = AutoDownloadJava;
         s.ExtraJvmArguments = NullIfBlank(ExtraJvmArguments) ?? "";
         s.ExtraGameArguments = NullIfBlank(ExtraGameArguments) ?? "";
         s.VersionManifestUrl = NormalizedVersionManifestUrl;
@@ -594,6 +916,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
             s.MaxMemoryMb = previous.MaxMemoryMb;
             s.MinecraftDirectory = previous.MinecraftDirectory;
             s.JavaPath = previous.JavaPath;
+            s.AutoDownloadJava = previous.AutoDownloadJava;
             s.ExtraJvmArguments = previous.ExtraJvmArguments;
             s.ExtraGameArguments = previous.ExtraGameArguments;
             s.VersionManifestUrl = previous.VersionManifestUrl;

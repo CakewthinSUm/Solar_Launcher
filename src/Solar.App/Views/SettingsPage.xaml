@@ -6,6 +6,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:views="using:Solar.App.Views"
+    xmlns:vm="using:Solar.App.ViewModels"
     mc:Ignorable="d">
 
     <!--
@@ -402,7 +403,7 @@
                         Text="Java" />
 
                     <Border Style="{StaticResource SolarCardStyle}">
-                        <StackPanel Spacing="12">
+                        <StackPanel Spacing="14">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -416,19 +417,33 @@
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Glyph="&#xE943;" />
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Java 路径" />
+                                    <TextBlock Text="Java 运行时管理" />
                                     <TextBlock
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Text="留空则按版本自动匹配，也可手动指定 java.exe 的完整路径。"
+                                        Text="默认按游戏与加载器要求自动匹配最稳定的 Java，也可指定固定版本或手动导入。"
                                         TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Button
+                                <StackPanel
                                     Grid.Column="2"
                                     VerticalAlignment="Center"
-                                    Command="{x:Bind ViewModel.DetectJavaCommand}"
-                                    Content="重新检测" />
+                                    Orientation="Horizontal"
+                                    Spacing="8">
+                                    <Button
+                                        Command="{x:Bind ViewModel.ImportJavaCommand}"
+                                        Content="导入 Java…" />
+                                    <Button
+                                        Command="{x:Bind ViewModel.DetectJavaCommand}"
+                                        Content="重新搜索" />
+                                </StackPanel>
                             </Grid>
+
+                            <ComboBox
+                                HorizontalAlignment="Stretch"
+                                AutomationProperties.Name="选择 Java 版本"
+                                DisplayMemberPath="Label"
+                                ItemsSource="{x:Bind ViewModel.JavaChoices, Mode=OneWay}"
+                                SelectedItem="{x:Bind ViewModel.SelectedJavaChoice, Mode=TwoWay}" />
 
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -439,7 +454,7 @@
                                     Grid.Column="0"
                                     AutomationProperties.Name="Java 路径"
                                     FontFamily="Consolas"
-                                    PlaceholderText="自动"
+                                    PlaceholderText="自动选择（留空）"
                                     Text="{x:Bind ViewModel.JavaPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                 <Button
                                     Grid.Column="1"
@@ -447,11 +462,193 @@
                                     Content="浏览…" />
                             </Grid>
 
-                            <TextBlock
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Text="{x:Bind ViewModel.DetectedJava, Mode=OneWay}"
-                                TextWrapping="Wrap" />
+                            <Border
+                                Padding="0,8,0,0"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="0,1,0,0">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="缺少合适 Java 时自动下载" />
+                                        <TextBlock
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="参考 PCL 行为：启动或安装加载器找不到满足要求的 Java 时，从 Mojang 官方清单自动补齐。"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        IsOn="{x:Bind ViewModel.AutoDownloadJava, Mode=TwoWay}"
+                                        OffContent="关闭"
+                                        OnContent="开启" />
+                                </Grid>
+                            </Border>
+
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="快速下载官方 Java：" />
+                                    <StackPanel
+                                        Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        Spacing="8">
+                                        <Button
+                                            Command="{x:Bind ViewModel.DownloadJavaCommand}"
+                                            CommandParameter="8"
+                                            Content="Java 8"
+                                            IsEnabled="{x:Bind ViewModel.IsDownloadingJava, Mode=OneWay, Converter={StaticResource InvertBool}}" />
+                                        <Button
+                                            Command="{x:Bind ViewModel.DownloadJavaCommand}"
+                                            CommandParameter="17"
+                                            Content="Java 17"
+                                            IsEnabled="{x:Bind ViewModel.IsDownloadingJava, Mode=OneWay, Converter={StaticResource InvertBool}}" />
+                                        <Button
+                                            Command="{x:Bind ViewModel.DownloadJavaCommand}"
+                                            CommandParameter="21"
+                                            Content="Java 21"
+                                            IsEnabled="{x:Bind ViewModel.IsDownloadingJava, Mode=OneWay, Converter={StaticResource InvertBool}}" />
+                                        <Button
+                                            Command="{x:Bind ViewModel.DownloadJavaCommand}"
+                                            CommandParameter="25"
+                                            Content="Java 25"
+                                            IsEnabled="{x:Bind ViewModel.IsDownloadingJava, Mode=OneWay, Converter={StaticResource InvertBool}}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel
+                                    Spacing="6"
+                                    Visibility="{x:Bind ViewModel.IsDownloadingJava, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="{x:Bind ViewModel.JavaDownloadStatus, Mode=OneWay}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <Button
+                                            Grid.Column="1"
+                                            Command="{x:Bind ViewModel.CancelJavaDownloadCommand}"
+                                            Content="取消" />
+                                    </Grid>
+                                    <ProgressBar
+                                        Maximum="100"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.JavaDownloadProgress, Mode=OneWay}" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Border
+                                Padding="0,8,0,0"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="0,1,0,0">
+                                <StackPanel Spacing="8">
+                                    <TextBlock
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind ViewModel.DetectedJava, Mode=OneWay}"
+                                        TextWrapping="Wrap" />
+
+                                    <ItemsRepeater
+                                        ItemsSource="{x:Bind ViewModel.DetectedJavaItems, Mode=OneWay}"
+                                        Visibility="{x:Bind ViewModel.HasDetectedJavas, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                        <ItemsRepeater.Layout>
+                                            <StackLayout Spacing="6" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:JavaRuntimeItem">
+                                                <Border
+                                                    Padding="12,10"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="{StaticResource ControlCornerRadius}">
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel Grid.Column="0" Spacing="2">
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <TextBlock
+                                                                    VerticalAlignment="Center"
+                                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                    Text="{x:Bind Title}" />
+                                                                <Border
+                                                                    Padding="6,2"
+                                                                    VerticalAlignment="Center"
+                                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                                    CornerRadius="4">
+                                                                    <TextBlock
+                                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                                        Text="{x:Bind SourceBadge}" />
+                                                                </Border>
+                                                                <Border
+                                                                    Padding="6,2"
+                                                                    VerticalAlignment="Center"
+                                                                    Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                                                                    CornerRadius="4"
+                                                                    Visibility="{x:Bind Is32Bit, Converter={StaticResource VisibleWhenTrue}}">
+                                                                    <TextBlock
+                                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                                        Text="32 位" />
+                                                                </Border>
+                                                            </StackPanel>
+                                                            <TextBlock
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                Text="{x:Bind Subtitle}" />
+                                                            <TextBlock
+                                                                FontFamily="Consolas"
+                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                IsTextSelectionEnabled="True"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Text="{x:Bind Path}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+
+                                                        <StackPanel
+                                                            Grid.Column="1"
+                                                            VerticalAlignment="Center"
+                                                            Orientation="Horizontal"
+                                                            Spacing="6">
+                                                            <Button
+                                                                Command="{x:Bind OpenFolderCommand}"
+                                                                Content="打开目录" />
+                                                            <Button
+                                                                Command="{x:Bind RemoveCommand}"
+                                                                Content="移除"
+                                                                Visibility="{x:Bind CanRemove, Converter={StaticResource VisibleWhenTrue}}" />
+                                                            <Button
+                                                                Command="{x:Bind DeleteCommand}"
+                                                                Content="删除"
+                                                                Visibility="{x:Bind CanDelete, Converter={StaticResource VisibleWhenTrue}}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
                 </StackPanel>

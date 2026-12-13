@@ -23,17 +23,49 @@ public sealed record JavaRequirement(int MinMajor, int? MaxMajor = null, string?
         var max when max == MinMajor => $"Java {MinMajor}",
         var max => $"Java {MinMajor}–{max}",
     };
+
+    /// <summary>解析该要求对应的 Mojang 官方 Java 运行时组件名。</summary>
+    public string ResolveDefaultComponent()
+    {
+        if (!string.IsNullOrWhiteSpace(RecommendedComponent))
+        {
+            return RecommendedComponent;
+        }
+
+        if (MaxMajor <= 8 || MinMajor <= 8)
+        {
+            return "jre-legacy";
+        }
+
+        if (MinMajor <= 16)
+        {
+            return "java-runtime-alpha";
+        }
+
+        if (MinMajor <= 17)
+        {
+            return "java-runtime-gamma";
+        }
+
+        if (MinMajor <= 21)
+        {
+            return "java-runtime-delta";
+        }
+
+        return "java-runtime-epsilon";
+    }
 }
 
 /// <summary>从版本与已解析的版本推导 Java 要求。</summary>
 public static class JavaRequirements
 {
-    public static JavaRequirement For(GameVersion instance, ResolvedVersion version)
+    public static JavaRequirement For(GameVersion instance, ResolvedVersion? version = null)
     {
         var min = 8;
         int? max = null;
 
-        var mc = ParseMinecraftVersion(instance.MinecraftVersion) ?? ParseMinecraftVersion(version.Id);
+        var mc = ParseMinecraftVersion(instance.MinecraftVersion)
+                 ?? ParseMinecraftVersion(version?.Id ?? instance.Id);
         var vanillaMinor = mc is { Major: 1 } ? mc.Value.Minor : 0;
         var vanillaPatch = mc is { Major: 1 } ? mc.Value.Patch : 0;
 
@@ -57,10 +89,14 @@ public static class JavaRequirements
                 max = 8; // 1.5.2- 最高 Java 8
             }
         }
+        else if (mc is { Major: >= 26 })
+        {
+            min = Math.Max(min, 25); // 26.x+ 新世代版本至少 Java 25
+        }
 
         // Mojang 在版本 JSON 里明确要求的最低版本：
         // 1) 26.x 等新世代版本（>= 22）；2) 快照版本（如 24w14a，ParseMinecraftVersion 为 null）
-        if (version.Detail.JavaVersion?.MajorVersion is { } required && (required >= 22 || mc is null))
+        if (version?.Detail.JavaVersion?.MajorVersion is { } required && (required >= 22 || mc is null))
         {
             min = Math.Max(min, required);
         }
@@ -121,7 +157,7 @@ public static class JavaRequirements
                 break;
         }
 
-        return new JavaRequirement(min, max, version.Detail.JavaVersion?.Component);
+        return new JavaRequirement(min, max, version?.Detail.JavaVersion?.Component);
     }
 
     private static void ApplyForge(GameVersion instance, MinecraftVersion? mc, ref int min, ref int? max)

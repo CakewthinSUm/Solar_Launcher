@@ -33,6 +33,10 @@ public sealed class AppPaths
     public string Logs => Path.Combine(Data, "logs");
     public string Avatars => Path.Combine(Data, "avatars");
     public string Updates => Path.Combine(Data, "updates");
+
+    /// <summary>启动器托管下载的 Java 运行时目录（跨多 MC 文件夹共享）。</summary>
+    public string Java => Path.Combine(Data, "java");
+
     public string SettingsFile => Path.Combine(Data, "settings.json");
     public string AccountsFile => Path.Combine(Data, "accounts.json");
     public string UpdateCacheFile => Path.Combine(Data, "update-cache.json");

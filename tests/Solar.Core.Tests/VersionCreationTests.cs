@@ -471,6 +471,14 @@ public sealed class VersionCreationTests : IDisposable
         public Task<IReadOnlyList<JavaRuntime>> DetectAsync(CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<JavaRuntime>>([new JavaRuntime("java.exe", "21", 21)]);
 
+        public Task<IReadOnlyList<JavaRuntime>> DetectAsync(bool forceRefresh, CancellationToken ct = default) =>
+            DetectAsync(ct);
+
+        public Task<JavaRuntime?> ProbeAsync(string javaPath, CancellationToken ct = default) =>
+            Task.FromResult<JavaRuntime?>(new JavaRuntime(javaPath, "21", 21));
+
+        public void InvalidateCache() { }
+
         public JavaRuntime? Select(IReadOnlyList<JavaRuntime> runtimes, Solar.Core.Java.JavaRequirement requirement) =>
             runtimes.FirstOrDefault(requirement.IsSatisfiedBy);
     }

@@ -67,7 +67,8 @@ public sealed class GameLaunchService(
     IMicrosoftAuthService authService,
     ILoaderInstaller loaderInstaller,
     IVersionRepository versionRepository,
-    ILogger<GameLaunchService> logger) : IGameLaunchService
+    ILogger<GameLaunchService> logger,
+    IJavaDownloadService? javaDownloader = null) : IGameLaunchService
 {
     /// <summary>
     /// 等窗口的上限。大型整合包初始化几十秒很常见，给足余量；
@@ -481,7 +482,12 @@ public sealed class GameLaunchService(
         stageProgress?.Report(new LaunchStageChanged(LaunchStage.DetectingJava, "正在选择 Java…"));
 
         // 加载器安装需要 Java，所以先确定 Java；此时版本可能还不存在
-        var java = await SelectJavaAsync(instance, requirement: null, ct).ConfigureAwait(false);
+        var java = await SelectJavaAsync(
+            instance,
+            requirement: null,
+            stageProgress,
+            LaunchStage.DetectingJava,
+            ct).ConfigureAwait(false);
 
         await EnsureLoaderAsync(instance, java, stageProgress, ct).ConfigureAwait(false);
 
@@ -490,7 +496,12 @@ public sealed class GameLaunchService(
 
         // 版本解析出来后才能知道它要求的 Java 范围（含模组加载器与 OptiFine 的约束）
         var requirement = JavaRequirements.For(instance, version);
-        java = await SelectJavaAsync(instance, requirement, ct).ConfigureAwait(false);
+        java = await SelectJavaAsync(
+            instance,
+            requirement,
+            stageProgress,
+            LaunchStage.ResolvingVersion,
+            ct).ConfigureAwait(false);
 
         stageProgress?.Report(new LaunchStageChanged(LaunchStage.Downloading, "正在检查并补齐文件…"));
         await downloader.DownloadAsync(instance, version, downloadProgress, ct).ConfigureAwait(false);
@@ -504,11 +515,18 @@ public sealed class GameLaunchService(
     private async Task<JavaRuntime> SelectJavaAsync(
         GameVersion instance,
         JavaRequirement? requirement,
+        IProgress<LaunchStageChanged>? stageProgress,
+        LaunchStage currentStage,
         CancellationToken ct)
     {
-        // 版本级覆盖优先，其次全局设置
-        var explicitPath = instance.JavaPath ?? settings.Current.JavaPath;
-        if (!string.IsNullOrWhiteSpace(explicitPath) && File.Exists(explicitPath))
+        // 版本级覆盖优先，其次全局设置；若版本指定了 JavaSelectionValues.Auto，则强制忽略全局固定 Java
+        var explicitPath = string.Equals(instance.JavaPath, JavaSelectionValues.Auto, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : !string.IsNullOrWhiteSpace(instance.JavaPath)
+                ? instance.JavaPath
+                : settings.Current.JavaPath;
+
+        if (!string.IsNullOrWhiteSpace(explicitPath) && (File.Exists(explicitPath) || Directory.Exists(explicitPath)))
         {
             var explicitJava = await ProbeExplicitJavaAsync(explicitPath, requirement?.MinMajor, ct)
                 .ConfigureAwait(false);
@@ -526,28 +544,54 @@ public sealed class GameLaunchService(
         }
 
         var runtimes = await javaDetector.DetectAsync(ct).ConfigureAwait(false);
-        if (runtimes.Count == 0)
-        {
-            throw new InvalidOperationException(
-                "没有找到可用的 Java。请先安装 Java，或在设置中手动指定 java.exe 路径。");
-        }
 
-        if (requirement is null)
+        if (runtimes.Count > 0 && requirement is null)
         {
             // 版本未解析时用最新的 Java：安装器的 processor 都是现代工具，版本越新越稳
             return runtimes[0];
         }
 
-        var selected = javaDetector.Select(runtimes, requirement);
-        if (selected is null)
+        var selected = requirement is not null && runtimes.Count > 0
+            ? javaDetector.Select(runtimes, requirement)
+            : null;
+
+        if (selected is not null)
         {
-            throw new InvalidOperationException(
-                $"该版本需要 {requirement.Describe()}，但只检测到 {string.Join("、", runtimes)}。"
-                + "请安装对应版本的 Java，或在设置里指定 java.exe 路径。");
+            logger.LogInformation("需要 {Requirement}，选用 {Selected}", requirement!.Describe(), selected);
+            return selected;
         }
 
-        logger.LogInformation("需要 {Requirement}，选用 {Selected}", requirement.Describe(), selected);
-        return selected;
+        // 未找到合适的 Java：如启用了自动下载，则从 Mojang 运行时清单自动补齐
+        if (settings.Current.AutoDownloadJava && javaDownloader is not null)
+        {
+            var downloadReq = requirement ?? new JavaRequirement(21);
+            logger.LogInformation("本机缺少 {Requirement}，开始自动下载官方 Java 运行时", downloadReq.Describe());
+
+            var downloadProgress = new Progress<JavaDownloadProgress>(p =>
+            {
+                var countText = p.TotalFiles > 0 ? $"（{p.CompletedFiles}/{p.TotalFiles}）" : "";
+                stageProgress?.Report(new LaunchStageChanged(
+                    currentStage,
+                    $"正在自动下载 {downloadReq.Describe()}{countText}…",
+                    p.Ratio));
+            });
+
+            var downloaded = await javaDownloader
+                .DownloadForRequirementAsync(downloadReq, downloadProgress, ct)
+                .ConfigureAwait(false);
+            logger.LogInformation("自动下载 Java 完成: {Java}", downloaded);
+            return downloaded;
+        }
+
+        if (runtimes.Count == 0)
+        {
+            throw new InvalidOperationException(
+                "没有找到可用的 Java。请先安装 Java，或在设置中开启自动下载 / 手动指定 java.exe 路径。");
+        }
+
+        throw new InvalidOperationException(
+            $"该版本需要 {requirement!.Describe()}，但只检测到 {string.Join("、", runtimes)}。"
+            + "请安装对应版本的 Java，或在设置里开启自动下载 / 指定 java.exe 路径。");
     }
 
     private async Task<JavaRuntime> ProbeExplicitJavaAsync(
@@ -555,16 +599,13 @@ public sealed class GameLaunchService(
         int? requiredMajor,
         CancellationToken ct)
     {
-        var runtimes = await javaDetector.DetectAsync(ct).ConfigureAwait(false);
-        var match = runtimes.FirstOrDefault(r =>
-            string.Equals(r.Path, javaPath, StringComparison.OrdinalIgnoreCase));
-
-        if (match is not null)
+        var probed = await javaDetector.ProbeAsync(javaPath, ct).ConfigureAwait(false);
+        if (probed is not null)
         {
-            return match;
+            return probed;
         }
 
-        // 探测不到（例如目录不在搜索路径里）也照用，只是不知道版本号
+        // 探测不到（例如损坏或参数异常）也照用，只是不知道版本号
         logger.LogWarning("无法探测指定 Java 的版本，直接使用: {Path}", javaPath);
         return new JavaRuntime(javaPath, "unknown", requiredMajor ?? 8);
     }

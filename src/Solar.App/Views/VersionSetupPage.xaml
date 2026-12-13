@@ -294,11 +294,19 @@
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 Glyph="&#xE943;" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="指定该版本的 Java" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="指定该版本的 Java" />
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                        Text="{x:Bind ViewModel.RequiredJavaText, Mode=OneWay}"
+                                        Visibility="{x:Bind ViewModel.RequiredJavaText, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
+                                </StackPanel>
                                 <TextBlock
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Text="留空则按全局设置与版本要求自动匹配；也可为老版本或特殊整合包单独指定 java.exe。"
+                                    Text="留空跟随全局设置；选“自动选择合适的 Java”可覆盖全局固定 Java，也可单独指定 java.exe。"
                                     TextWrapping="Wrap" />
                             </StackPanel>
                             <Button
@@ -307,6 +315,14 @@
                                 Command="{x:Bind ViewModel.ClearJavaCommand}"
                                 Content="跟随全局" />
                         </Grid>
+
+                        <ComboBox
+                            Margin="34,0,0,0"
+                            HorizontalAlignment="Stretch"
+                            AutomationProperties.Name="单版本 Java 选择"
+                            DisplayMemberPath="Label"
+                            ItemsSource="{x:Bind ViewModel.JavaChoices, Mode=OneWay}"
+                            SelectedItem="{x:Bind ViewModel.SelectedJavaChoice, Mode=TwoWay}" />
 
                         <Grid Margin="34,0,0,0" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -317,13 +333,20 @@
                                 Grid.Column="0"
                                 AutomationProperties.Name="单版本 Java 路径"
                                 FontFamily="Consolas"
-                                PlaceholderText="跟随全局设置"
+                                PlaceholderText="跟随全局设置（留空）或填 auto"
                                 Text="{x:Bind ViewModel.CustomJavaPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                             <Button
                                 Grid.Column="1"
                                 Command="{x:Bind ViewModel.BrowseJavaCommand}"
                                 Content="浏览…" />
                         </Grid>
+
+                        <InfoBar
+                            Margin="34,0,0,0"
+                            IsClosable="False"
+                            IsOpen="{x:Bind ViewModel.HasJavaCompatibilityWarning, Mode=OneWay}"
+                            Message="{x:Bind ViewModel.JavaCompatibilityWarning, Mode=OneWay}"
+                            Severity="Warning" />
 
                         <TextBlock
                             Margin="34,0,0,0"

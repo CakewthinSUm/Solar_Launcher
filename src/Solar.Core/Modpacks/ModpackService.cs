@@ -8,6 +8,7 @@ using Solar.Core.Loaders;
 using Solar.Core.Minecraft;
 using Solar.Core.Mods;
 using Solar.Core.Paths;
+using Solar.Core.Settings;
 using Solar.Core.Versions;
 
 namespace Solar.Core.Modpacks;
@@ -29,7 +30,9 @@ public sealed class ModpackService(
     IGameDownloader gameDownloader,
     ILoaderInstaller loaderInstaller,
     IJavaDetector javaDetector,
-    ILogger<ModpackService> logger) : IModpackService
+    ILogger<ModpackService> logger,
+    ISettingsService? settings = null,
+    IJavaDownloadService? javaDownloader = null) : IModpackService
 {
     /// <summary>整合包临时目录的根。清理时只删这个根下面的内容。</summary>
     private static readonly string TempRoot = Path.Combine(
@@ -354,12 +357,7 @@ public sealed class ModpackService(
 
         if (plan.Loader != ModLoader.Vanilla)
         {
-            var runtimes = await javaDetector.DetectAsync(ct).ConfigureAwait(false);
-            if (runtimes.Count == 0)
-            {
-                throw new InvalidOperationException(
-                    "没有找到可用的 Java。请先安装 Java，或在设置中指定 java.exe 路径。");
-            }
+            var javaPath = await SelectLoaderJavaAsync(versionId, plan, ct).ConfigureAwait(false);
 
             progress?.Report(new ModpackInstallProgress(
                 ModpackInstallStage.InstallingLoader,
@@ -370,7 +368,7 @@ public sealed class ModpackService(
                 plan.MinecraftVersion,
                 plan.LoaderVersion
                     ?? throw new InvalidOperationException("整合包没有给出加载器版本，无法安装。"),
-                runtimes[0].Path,
+                javaPath,
                 null,
                 ct,
                 targetVersionId: versionId).ConfigureAwait(false);
@@ -593,6 +591,53 @@ public sealed class ModpackService(
         {
             // 临时目录删不掉不影响安装结果
         }
+    }
+
+    private async Task<string> SelectLoaderJavaAsync(
+        string versionId,
+        ModpackPlan plan,
+        CancellationToken ct)
+    {
+        var configured = settings?.Current.JavaPath;
+        if (!string.IsNullOrWhiteSpace(configured) && (File.Exists(configured) || Directory.Exists(configured)))
+        {
+            var probed = await javaDetector.ProbeAsync(configured, ct).ConfigureAwait(false);
+            return probed?.Path ?? configured;
+        }
+
+        var requirement = JavaRequirements.For(new GameVersion
+        {
+            Id = versionId,
+            MinecraftVersion = plan.MinecraftVersion,
+            Loader = plan.Loader,
+            LoaderVersion = plan.LoaderVersion,
+        });
+
+        var runtimes = await javaDetector.DetectAsync(ct).ConfigureAwait(false);
+        var selected = runtimes.Count > 0
+            ? javaDetector.Select(runtimes, requirement)
+            : null;
+
+        if (selected is not null)
+        {
+            return selected.Path;
+        }
+
+        if ((settings?.Current.AutoDownloadJava ?? false) && javaDownloader is not null)
+        {
+            var downloaded = await javaDownloader
+                .DownloadForRequirementAsync(requirement, ct: ct)
+                .ConfigureAwait(false);
+            return downloaded.Path;
+        }
+
+        if (runtimes.Count > 0)
+        {
+            return runtimes[0].Path;
+        }
+
+        throw new InvalidOperationException(
+            "没有找到可用的 Java。请先安装 Java，或在设置中开启自动下载 / 指定 java.exe 路径。");
     }
 
     /// <summary>CurseForge 单文件接口的响应外壳（<c>{ "data": { ... } }</c>）。</summary>
