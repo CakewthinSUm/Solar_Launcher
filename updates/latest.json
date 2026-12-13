@@ -1,30 +1,30 @@
 {
-  "schemaVersion": 2,
-  "updatedAt": "2026-12-07T13:09:03.1702413+00:00",
-  "channels": {
-    "stable": null,
-    "prerelease": {
-      "version": "0.3.0-beta",
-      "tag": "v0.3.0-beta",
-      "title": "v0.3.0-beta",
-      "prerelease": true,
-      "publishedAt": "2026-12-07T13:09:03.1702413+00:00",
-      "notes": "## 更新内容\n\n- **游戏进程监控与崩溃分析**：新增游戏进程监控、崩溃自动分析与崩溃报告导出，以及实时日志窗口（#56）\n- **启动体验优化**：优化启动过渡动画与主页启动卡片交互体验（#55）\n\n## 下载\n\n- **x64**：`SolarLauncher-0.3.0-beta-win-x64-singlefile.exe`\n- **ARM64**：`SolarLauncher-0.3.0-beta-win-arm64-singlefile.exe`\n- **静态更新清单**：`latest.json`\n- **SHA-256 校验**：`SHA256SUMS.txt`\n\n单文件、自包含，下载后直接运行（可自由重命名）。",
-      "releaseUrl": "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.0-beta",
-      "assets": {
-        "win-x64-singlefile": {
-          "name": "SolarLauncher-0.3.0-beta-win-x64-singlefile.exe",
-          "url": "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.0-beta/SolarLauncher-0.3.0-beta-win-x64-singlefile.exe",
-          "sha256": "c0d739c8bf00ebfa2514ed3149eb5ae84a71bd322149cd00fd87bc8a52c6e4e5",
-          "size": 69031905
-        },
-        "win-arm64-singlefile": {
-          "name": "SolarLauncher-0.3.0-beta-win-arm64-singlefile.exe",
-          "url": "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.0-beta/SolarLauncher-0.3.0-beta-win-arm64-singlefile.exe",
-          "sha256": "c9248e00efd5261fda86482d0dd6e457cdb1e27c893da82cc7d26be318fec1a1",
-          "size": 66774133
-        }
-      }
-    }
-  }
+    "schemaVersion":  2,
+    "updatedAt":  "2026-12-13T13:31:49.8207217+00:00",
+    "channels":  {
+                     "stable":  null,
+                     "prerelease":  {
+                                        "version":  "0.3.1-beta",
+                                        "tag":  "v0.3.1-beta",
+                                        "title":  "v0.3.1-beta",
+                                        "prerelease":  true,
+                                        "publishedAt":  "2026-12-13T13:31:49.7287744+00:00",
+                                        "notes":  "## 更新内容\n\n- **Java 版本管理与自动下载**：参考 PCL 改进多源 Java 探测与元数据识别，新增 Mojang 官方 Java 运行时自动/手动下载，并升级全局设置、单版本设置与首页卡片的 Java 管理体验（#59）\n- **Mod 禁用状态与批量管理**：新增 Mods/资源包/光影的「全部 / 已启用 / 已禁用」状态筛选、多选批量启停与一键全启/全禁，完善 `.disabled` 扩展名校验与安装器防重复逻辑（#60）\n- **双通道静态更新清单**：支持正式版与预发布版双通道静态更新清单（`updates/latest.json`），进一步优化应用内更新检查稳定性（#58）\n\n## 下载\n\n- **x64**：`SolarLauncher-0.3.1-beta-win-x64-singlefile.exe`\n- **ARM64**：`SolarLauncher-0.3.1-beta-win-arm64-singlefile.exe`\n- **静态更新清单**：`latest.json`\n- **SHA-256 校验**：`SHA256SUMS.txt`\n\n单文件、自包含，下载后直接运行（可自由重命名）。",
+                                        "releaseUrl":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.1-beta",
+                                        "assets":  {
+                                                       "win-x64-singlefile":  {
+                                                                                  "name":  "SolarLauncher-0.3.1-beta-win-x64-singlefile.exe",
+                                                                                  "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.1-beta/SolarLauncher-0.3.1-beta-win-x64-singlefile.exe",
+                                                                                  "sha256":  "46e4b71f1d92760215e68ff53a4ae612ddbad088f6263bab0362e62cc8f91c22",
+                                                                                  "size":  69071179
+                                                                              },
+                                                       "win-arm64-singlefile":  {
+                                                                                    "name":  "SolarLauncher-0.3.1-beta-win-arm64-singlefile.exe",
+                                                                                    "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.1-beta/SolarLauncher-0.3.1-beta-win-arm64-singlefile.exe",
+                                                                                    "sha256":  "3151f7a6f189ef9b313846c219bd2589bea92c0c02d5f652dde4693f65c9cab1",
+                                                                                    "size":  66813388
+                                                                                }
+                                                   }
+                                    }
+                 }
 }
