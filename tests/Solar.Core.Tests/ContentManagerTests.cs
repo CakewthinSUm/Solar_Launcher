@@ -234,6 +234,8 @@ public sealed class ContentManagerTests : IDisposable
         var disabled = _content.SetEnabled(ContentKind.Mods, instanceDir, item, enabled: false);
         Assert.False(disabled.IsEnabled);
         Assert.True(disabled.IsDisabled);
+        Assert.Equal("已禁用", disabled.StatusText);
+        Assert.DoesNotContain("已禁用", disabled.MetaText);
         Assert.Equal("lithium.jar", disabled.DisplayName);
         Assert.Equal("lithium.jar.disabled", disabled.Name);
         Assert.True(File.Exists(disabled.FullPath));
@@ -270,6 +272,42 @@ public sealed class ContentManagerTests : IDisposable
         WriteFile(Path.Combine(folderSource, "level.dat"), "dat2");
         await _content.ImportAsync(ContentKind.Saves, instanceDir, folderSource, overwrite: false);
         Assert.Equal(2, _content.List(ContentKind.Saves, instanceDir).Count);
+    }
+
+    [Fact]
+    public void DisabledFilesMustHaveValidUnderlyingExtension()
+    {
+        var instanceDir = Path.Combine(_paths.DefaultMinecraft, "versions", "1.21.4-fabric");
+        var modsDir = _content.GetContentDirectory(ContentKind.Mods, instanceDir);
+        var packsDir = _content.GetContentDirectory(ContentKind.ResourcePacks, instanceDir);
+
+        WriteFile(Path.Combine(modsDir, "sodium.jar.disabled"), "jar");
+        WriteFile(Path.Combine(modsDir, "readme.txt.disabled"), "txt");
+        WriteFile(Path.Combine(modsDir, ".disabled"), "empty");
+
+        var listedMods = _content.List(ContentKind.Mods, instanceDir);
+        var onlyMod = Assert.Single(listedMods);
+        Assert.Equal("sodium.jar.disabled", onlyMod.Name);
+        Assert.True(onlyMod.IsDisabled);
+
+        WriteFile(Path.Combine(packsDir, "pack.zip.disabled"), "zip");
+        WriteFile(Path.Combine(packsDir, "mod.jar.disabled"), "jar");
+
+        var listedPacks = _content.List(ContentKind.ResourcePacks, instanceDir);
+        var onlyPack = Assert.Single(listedPacks);
+        Assert.Equal("pack.zip.disabled", onlyPack.Name);
+        Assert.True(onlyPack.IsDisabled);
+
+        var validDisabledMod = Path.Combine(_root, "download", "fabric-api.jar.disabled");
+        var invalidDisabledTxt = Path.Combine(_root, "download", "notes.txt.disabled");
+        var wrongKindDisabledMod = Path.Combine(_root, "download", "wrong.jar.disabled");
+        WriteFile(validDisabledMod, "jar");
+        WriteFile(invalidDisabledTxt, "txt");
+        WriteFile(wrongKindDisabledMod, "jar");
+
+        Assert.True(_content.CanImport(ContentKind.Mods, validDisabledMod, out _));
+        Assert.False(_content.CanImport(ContentKind.Mods, invalidDisabledTxt, out _));
+        Assert.False(_content.CanImport(ContentKind.ResourcePacks, wrongKindDisabledMod, out _));
     }
 
     private static void WriteFile(string path, string content)

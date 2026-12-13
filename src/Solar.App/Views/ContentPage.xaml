@@ -146,6 +146,59 @@
                         Text="{x:Bind ViewModel.ContentDirectory, Mode=OneWay}"
                         TextWrapping="Wrap"
                         Visibility="{x:Bind ViewModel.ContentDirectory, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
+
+                    <Grid
+                        ColumnSpacing="12"
+                        Visibility="{x:Bind ViewModel.CanToggleEnabled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <SelectorBar
+                            x:Name="StatusFilterBar"
+                            Grid.Column="0"
+                            SelectionChanged="StatusFilterBar_SelectionChanged">
+                            <SelectorBarItem Tag="All" Text="{x:Bind ViewModel.AllFilterText, Mode=OneWay}" />
+                            <SelectorBarItem Tag="Enabled" Text="{x:Bind ViewModel.EnabledFilterText, Mode=OneWay}" />
+                            <SelectorBarItem Tag="Disabled" Text="{x:Bind ViewModel.DisabledFilterText, Mode=OneWay}" />
+                        </SelectorBar>
+
+                        <StackPanel
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal"
+                            Spacing="8">
+                            <StackPanel
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                <Button
+                                    Command="{x:Bind ViewModel.EnableSelectedCommand}"
+                                    Content="启用所选"
+                                    IsEnabled="{x:Bind ViewModel.CanEnableSelected, Mode=OneWay}" />
+                                <Button
+                                    Command="{x:Bind ViewModel.DisableSelectedCommand}"
+                                    Content="禁用所选"
+                                    IsEnabled="{x:Bind ViewModel.CanDisableSelected, Mode=OneWay}" />
+                                <Button Click="ClearSelection_Click" Content="取消选择" />
+                            </StackPanel>
+
+                            <StackPanel
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
+                                <Button
+                                    Command="{x:Bind ViewModel.EnableAllCommand}"
+                                    Content="全部启用"
+                                    IsEnabled="{x:Bind ViewModel.CanEnableAll, Mode=OneWay}" />
+                                <Button
+                                    Command="{x:Bind ViewModel.DisableAllCommand}"
+                                    Content="全部禁用"
+                                    IsEnabled="{x:Bind ViewModel.CanDisableAll, Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
 
@@ -166,8 +219,10 @@
         <!-- 内容列表 -->
         <Grid Grid.Row="3">
             <ListView
+                x:Name="ContentListView"
                 ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
                 Padding="0,0,0,16"
+                SelectionChanged="ContentListView_SelectionChanged"
                 SelectionMode="Single">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
@@ -183,7 +238,11 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                            <StackPanel
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                Opacity="{x:Bind RowOpacity, Mode=OneWay}"
+                                Spacing="2">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock
                                         VerticalAlignment="Center"

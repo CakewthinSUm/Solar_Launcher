@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Solar.App.ViewModels;
+using Solar.Core.Content;
 
 namespace Solar.App.Views;
 
@@ -28,7 +29,20 @@ public sealed partial class ContentPage : PageBase
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        SectionBar.SelectedKey = e.Parameter as string ?? ViewModel.Section.Key;
+
+        var key = e.Parameter as string ?? ViewModel.Section.Key;
+        SectionBar.SelectedKey = key;
+
+        var kind = ContentSectionInfo.FromKey(key).Kind;
+        var canToggle = kind is ContentKind.Mods or ContentKind.ResourcePacks or ContentKind.ShaderPacks;
+        ContentListView.SelectionMode = canToggle
+            ? ListViewSelectionMode.Multiple
+            : ListViewSelectionMode.Single;
+
+        if (StatusFilterBar.Items.Count > 0)
+        {
+            StatusFilterBar.SelectedItem = StatusFilterBar.Items[0];
+        }
     }
 
     private void SectionBar_SectionSelected(object? sender, string key)
@@ -116,6 +130,32 @@ public sealed partial class ContentPage : PageBase
             ViewModel.ErrorMessage = "无法打开文件夹选择器：" + ex.Message;
         }
     }
+
+    private void StatusFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (sender.SelectedItem?.Tag is not string tag)
+        {
+            return;
+        }
+
+        ViewModel.StatusFilter = tag switch
+        {
+            "Enabled" => ContentStatusFilter.Enabled,
+            "Disabled" => ContentStatusFilter.Disabled,
+            _ => ContentStatusFilter.All,
+        };
+    }
+
+    private void ContentListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var selected = ContentListView.SelectedItems
+            .OfType<ContentListItemViewModel>()
+            .ToList();
+        ViewModel.UpdateSelection(selected);
+    }
+
+    private void ClearSelection_Click(object sender, RoutedEventArgs e) =>
+        ContentListView.SelectedItems.Clear();
 
     private void TogglePackEnabled_Click(object sender, RoutedEventArgs e)
     {

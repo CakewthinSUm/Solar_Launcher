@@ -33,7 +33,7 @@ public sealed record ContentPack(
     long SizeBytes,
     DateTimeOffset ModifiedAt)
 {
-    private const string DisabledSuffix = ".disabled";
+    public const string DisabledSuffix = ".disabled";
 
     /// <summary>文件是否处于禁用状态（文件名以 <c>.disabled</c> 结尾）。</summary>
     public bool IsDisabled => !IsDirectory && Name.EndsWith(DisabledSuffix, StringComparison.OrdinalIgnoreCase);
@@ -48,9 +48,7 @@ public sealed record ContentPack(
     /// <summary>文件夹不统计体积（资源包、存档展开后文件数很多，每次列表都遍历代价太大）。</summary>
     public string SizeText => IsDirectory ? "文件夹" : FormatSize(SizeBytes);
 
-    public string MetaText => IsDisabled
-        ? $"{SizeText} · {ModifiedAt.LocalDateTime:yyyy-MM-dd HH:mm} · 已禁用"
-        : $"{SizeText} · {ModifiedAt.LocalDateTime:yyyy-MM-dd HH:mm}";
+    public string MetaText => $"{SizeText} · {ModifiedAt.LocalDateTime:yyyy-MM-dd HH:mm}";
 
     public static string FormatSize(long bytes) => bytes switch
     {

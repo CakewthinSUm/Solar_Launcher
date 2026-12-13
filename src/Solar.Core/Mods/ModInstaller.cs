@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Solar.Core.Content;
 using Solar.Core.Download;
 using Solar.Core.Paths;
 using Solar.Core.Versions;
@@ -97,7 +98,8 @@ public sealed class ModInstaller(
         }
 
         var target = TryResolveSafeFilePath(GetContentDirectory(instance, type, world), file.FileName);
-        return target is not null && File.Exists(target);
+        return target is not null
+               && (File.Exists(target) || File.Exists(target + ContentPack.DisabledSuffix));
     }
 
     public IReadOnlyList<string> GetWorlds(GameVersion? instance)
@@ -157,8 +159,9 @@ public sealed class ModInstaller(
             var item = pending[i];
             var version = item.Version!;
             var target = ResolveSafeFilePath(directory, version.File.FileName);
+            var disabledTarget = target + ContentPack.DisabledSuffix;
 
-            if (File.Exists(target) && !overwrite)
+            if ((File.Exists(target) || File.Exists(disabledTarget)) && !overwrite)
             {
                 skipped++;
                 files.Add(version.File.FileName);
@@ -176,6 +179,7 @@ public sealed class ModInstaller(
             });
 
             await downloader.DownloadAsync(version.File, target, ct).ConfigureAwait(false);
+            TryDeleteDisabledSibling(disabledTarget);
 
             installed++;
             files.Add(version.File.FileName);
@@ -214,5 +218,22 @@ public sealed class ModInstaller(
         var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var combined = Path.GetFullPath(Path.Combine(directory, trimmed));
         return combined.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? combined : null;
+    }
+
+    private void TryDeleteDisabledSibling(string disabledTarget)
+    {
+        if (!File.Exists(disabledTarget))
+        {
+            return;
+        }
+
+        try
+        {
+            File.Delete(disabledTarget);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "覆盖安装后删除旧禁用文件失败: {Path}", disabledTarget);
+        }
     }
 }
