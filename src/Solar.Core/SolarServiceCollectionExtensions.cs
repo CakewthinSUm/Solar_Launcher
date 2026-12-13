@@ -39,6 +39,24 @@ public static class SolarServiceCollectionExtensions
         services.AddSingleton<IMemoryAllocationService, MemoryAllocationService>();
         services.AddSingleton<IJavaDetector, JavaDetector>();
 
+        services.AddHttpClient(JavaDownloadHttpClientName, client =>
+            {
+                ConfigureHttpClient(client);
+                client.Timeout = TimeSpan.FromMinutes(15);
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.SocketsHttpHandler
+            {
+                AutomaticDecompression = System.Net.DecompressionMethods.All,
+                ConnectTimeout = TimeSpan.FromSeconds(10),
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            });
+        services.AddSingleton<IJavaDownloadService>(sp => new JavaDownloadService(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient(JavaDownloadHttpClientName),
+            sp.GetRequiredService<AppPaths>(),
+            sp.GetRequiredService<ISettingsService>(),
+            sp.GetRequiredService<IJavaDetector>(),
+            sp.GetRequiredService<ILogger<JavaDownloadService>>()));
+
         services.AddSingleton<IAccountStore, AccountStore>();
 
         // 默认就是启动器内置的应用 ID；实际取值每次从 ISettingsService 读取，用户改了立即生效
@@ -171,6 +189,9 @@ public static class SolarServiceCollectionExtensions
 
     /// <summary>通用元数据请求客户端。</summary>
     private const string CoreHttpClientName = "core";
+
+    /// <summary>Java 运行时下载客户端，超时放宽到 15 分钟。</summary>
+    private const string JavaDownloadHttpClientName = "java-download";
 
     /// <summary>模组 API 客户端的名字，与文件下载用的 client 区分开。</summary>
     private const string ModHttpClientName = "mods";

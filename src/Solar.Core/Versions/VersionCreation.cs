@@ -64,7 +64,8 @@ public sealed class VersionCreationService(
     IJavaDetector javaDetector,
     HttpClient http,
     ILogger<VersionCreationService> logger,
-    ISettingsService? settings = null) : IVersionCreationService
+    ISettingsService? settings = null,
+    IJavaDownloadService? javaDownloader = null) : IVersionCreationService
 {
     public async Task<GameVersion> CreateAsync(
         VersionCreateRequest request,
@@ -428,21 +429,37 @@ public sealed class VersionCreationService(
     private async Task<string> SelectJavaAsync(JavaRequirement? requirement, CancellationToken ct)
     {
         var configured = settings?.Current.JavaPath;
-        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
+        if (!string.IsNullOrWhiteSpace(configured) && (File.Exists(configured) || Directory.Exists(configured)))
         {
-            return configured;
+            var probed = await javaDetector.ProbeAsync(configured, ct).ConfigureAwait(false);
+            return probed?.Path ?? configured;
         }
 
         var runtimes = await javaDetector.DetectAsync(ct).ConfigureAwait(false);
-        if (runtimes.Count == 0)
+        var selected = runtimes.Count > 0 && requirement is not null
+            ? javaDetector.Select(runtimes, requirement)
+            : runtimes.FirstOrDefault();
+
+        if (selected is not null)
         {
-            throw new InvalidOperationException(
-                "没有找到可用的 Java。请先安装 Java，或在设置中手动指定 java.exe 路径。");
+            return selected.Path;
         }
 
-        return requirement is not null
-            ? (javaDetector.Select(runtimes, requirement) ?? runtimes[0]).Path
-            : runtimes[0].Path;
+        if ((settings?.Current.AutoDownloadJava ?? false) && javaDownloader is not null)
+        {
+            var downloaded = await javaDownloader
+                .DownloadForRequirementAsync(requirement ?? new JavaRequirement(21), ct: ct)
+                .ConfigureAwait(false);
+            return downloaded.Path;
+        }
+
+        if (runtimes.Count > 0)
+        {
+            return runtimes[0].Path;
+        }
+
+        throw new InvalidOperationException(
+            "没有找到可用的 Java。请先安装 Java，或在设置中开启自动下载 / 手动指定 java.exe 路径。");
     }
 
     private async Task DownloadFileAsync(string url, string targetPath, CancellationToken ct)

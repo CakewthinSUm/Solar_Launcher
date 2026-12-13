@@ -30,6 +30,7 @@ public sealed class SettingsService(AppPaths paths) : ISettingsService
             // 透明解密 CurseForgeApiKey（同时向后兼容旧版明文配置）
             loaded.CurseForgeApiKey = DataProtection.UnprotectString(loaded.CurseForgeApiKey);
             loaded.MinecraftFolders ??= [];
+            loaded.CustomJavaPaths ??= [];
             Current = loaded;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -65,6 +66,8 @@ public sealed class SettingsService(AppPaths paths) : ISettingsService
                     })
                     .ToList(),
                 JavaPath = Current.JavaPath,
+                AutoDownloadJava = Current.AutoDownloadJava,
+                CustomJavaPaths = [.. Current.CustomJavaPaths],
                 ExtraJvmArguments = Current.ExtraJvmArguments,
                 ExtraGameArguments = Current.ExtraGameArguments,
                 DownloadThreads = Current.DownloadThreads,
@@ -74,8 +77,12 @@ public sealed class SettingsService(AppPaths paths) : ISettingsService
                 ModMirrorUrl = Current.ModMirrorUrl,
                 CurseForgeApiKey = DataProtection.ProtectString(Current.CurseForgeApiKey),
                 AfterLaunchAction = Current.AfterLaunchAction,
+                AutoOpenLogWindow = Current.AutoOpenLogWindow,
                 DefaultIsolationScope = Current.DefaultIsolationScope,
                 GameLanguage = Current.GameLanguage,
+                UpdateChannel = Current.UpdateChannel,
+                AutoCheckUpdates = Current.AutoCheckUpdates,
+                IgnoredUpdateVersion = Current.IgnoredUpdateVersion,
             };
 
             await JsonFile.WriteAsync(paths.SettingsFile, snapshot, ct).ConfigureAwait(false);

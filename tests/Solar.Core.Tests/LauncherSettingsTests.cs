@@ -41,6 +41,38 @@ public sealed class LauncherSettingsTests : IDisposable
         Assert.Contains("DefaultIsolationScope", await File.ReadAllTextAsync(_path));
     }
 
+    [Fact]
+    public async Task JavaSettingsRoundTripThroughSettingsService()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "solar-settings-svc-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var app = new Paths.AppPaths(dataRoot: dataRoot);
+            app.EnsureCreated();
+
+            var svc = new SettingsService(app);
+            Assert.True(svc.Current.AutoDownloadJava);
+
+            svc.Current.AutoDownloadJava = false;
+            svc.Current.CustomJavaPaths.Add(@"C:\Java\jdk-21\bin\java.exe");
+            await svc.SaveAsync();
+
+            var reloaded = new SettingsService(app);
+            await reloaded.LoadAsync();
+
+            Assert.False(reloaded.Current.AutoDownloadJava);
+            Assert.Single(reloaded.Current.CustomJavaPaths);
+            Assert.Equal(@"C:\Java\jdk-21\bin\java.exe", reloaded.Current.CustomJavaPaths[0]);
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot))
+            {
+                Directory.Delete(dataRoot, recursive: true);
+            }
+        }
+    }
+
     public void Dispose()
     {
         if (File.Exists(_path))

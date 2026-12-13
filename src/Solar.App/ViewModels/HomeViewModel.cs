@@ -450,8 +450,8 @@ public sealed partial class HomeViewModel : ViewModelBase
 
             _detectedJavas = await _javaDetector.DetectAsync();
             JavaStatus = _detectedJavas.Count == 0
-                ? "未找到 Java"
-                : $"已检测 {_detectedJavas.Count} 个 Java · 推荐 Java {_detectedJavas[0].MajorVersion}";
+                ? (_settings.Current.AutoDownloadJava ? "未检测到 Java（启动时自动下载）" : "未找到 Java")
+                : $"已检测 {_detectedJavas.Count} 个 Java · 最高 Java {_detectedJavas[0].MajorVersion}";
 
             UpdateEnvironmentInfo();
             RebuildQuickVersions();
@@ -692,25 +692,76 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     private void UpdateJavaCard(GameVersion? version)
     {
-        if (!string.IsNullOrWhiteSpace(version?.JavaPath))
+        var requirement = version is not null ? JavaRequirements.For(version) : null;
+        var isForcedAuto = string.Equals(version?.JavaPath, JavaSelectionValues.Auto, StringComparison.OrdinalIgnoreCase);
+
+        if (!isForcedAuto && !string.IsNullOrWhiteSpace(version?.JavaPath))
         {
             var path = version.JavaPath!;
-            var exists = File.Exists(path);
-            HasJavaWarning = !exists;
-            JavaCardBadge = exists ? "版本自定义" : "路径无效";
-            JavaCardHeadline = Path.GetFileName(path);
-            JavaCardDetail = exists ? path : $"找不到文件：{path}";
+            var exists = File.Exists(path) || Directory.Exists(path);
+            var matched = _detectedJavas.FirstOrDefault(r =>
+                string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+            var incompatible = exists && matched is not null && requirement is not null && !requirement.IsSatisfiedBy(matched);
+
+            HasJavaWarning = !exists || incompatible;
+            JavaCardBadge = !exists ? "路径无效" : incompatible ? "版本不兼容" : "版本自定义";
+            JavaCardHeadline = matched is not null ? $"Java {matched.MajorVersion} ({matched.Version})" : Path.GetFileName(path);
+            JavaCardDetail = !exists
+                ? $"找不到文件：{path}"
+                : incompatible
+                    ? $"需要 {requirement!.Describe()} · {path}"
+                    : path;
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(_settings.Current.JavaPath))
+        if (!isForcedAuto && !string.IsNullOrWhiteSpace(_settings.Current.JavaPath))
         {
             var path = _settings.Current.JavaPath!;
-            var exists = File.Exists(path);
-            HasJavaWarning = !exists;
-            JavaCardBadge = exists ? "全局自定义" : "路径无效";
-            JavaCardHeadline = Path.GetFileName(path);
-            JavaCardDetail = exists ? path : $"找不到文件：{path}";
+            var exists = File.Exists(path) || Directory.Exists(path);
+            var matched = _detectedJavas.FirstOrDefault(r =>
+                string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+            var incompatible = exists && matched is not null && requirement is not null && !requirement.IsSatisfiedBy(matched);
+
+            HasJavaWarning = !exists || incompatible;
+            JavaCardBadge = !exists ? "路径无效" : incompatible ? "版本不兼容" : "全局自定义";
+            JavaCardHeadline = matched is not null ? $"Java {matched.MajorVersion} ({matched.Version})" : Path.GetFileName(path);
+            JavaCardDetail = !exists
+                ? $"找不到文件：{path}"
+                : incompatible
+                    ? $"需要 {requirement!.Describe()} · {path}"
+                    : path;
+            return;
+        }
+
+        if (version is not null && requirement is not null)
+        {
+            var matched = _detectedJavas.Count > 0 ? _javaDetector.Select(_detectedJavas, requirement) : null;
+            if (matched is not null)
+            {
+                HasJavaWarning = false;
+                JavaCardBadge = isForcedAuto ? "版本自动匹配" : "已就绪";
+                JavaCardHeadline = $"Java {matched.MajorVersion} ({matched.Version})";
+                JavaCardDetail = $"满足 {requirement.Describe()} · {matched.ArchitectureLabel} · 已检测 {_detectedJavas.Count} 个运行时";
+                return;
+            }
+
+            if (_settings.Current.AutoDownloadJava)
+            {
+                HasJavaWarning = false;
+                JavaCardBadge = "自动下载";
+                JavaCardHeadline = $"启动时自动下载 {requirement.Describe()}";
+                JavaCardDetail = _detectedJavas.Count == 0
+                    ? "本机未检测到 Java，启动游戏时将自动获取官方运行时"
+                    : $"已检测 {_detectedJavas.Count} 个运行时，但均不满足 {requirement.Describe()}，启动时将自动补齐";
+                return;
+            }
+
+            HasJavaWarning = true;
+            JavaCardBadge = "缺少 Java";
+            JavaCardHeadline = $"需要 {requirement.Describe()}";
+            JavaCardDetail = _detectedJavas.Count == 0
+                ? "点击前往「设置」开启自动下载或指定 Java 路径"
+                : $"已检测 {_detectedJavas.Count} 个运行时，但均不满足要求";
             return;
         }
 
@@ -720,14 +771,23 @@ public sealed partial class HomeViewModel : ViewModelBase
             HasJavaWarning = false;
             JavaCardBadge = "已就绪";
             JavaCardHeadline = $"Java {primary.MajorVersion} ({primary.Version})";
-            JavaCardDetail = $"已检测 {_detectedJavas.Count} 个运行时 · {(primary.Is64Bit ? "64 位" : "32 位")} · 启动时自动匹配";
+            JavaCardDetail = $"已检测 {_detectedJavas.Count} 个运行时 · {primary.ArchitectureLabel} · 启动时自动匹配";
+            return;
+        }
+
+        if (_settings.Current.AutoDownloadJava)
+        {
+            HasJavaWarning = false;
+            JavaCardBadge = "自动下载";
+            JavaCardHeadline = "启动时自动下载 Java";
+            JavaCardDetail = "本机未检测到 Java，启动游戏时将自动获取官方运行时";
             return;
         }
 
         HasJavaWarning = true;
         JavaCardBadge = "未找到";
         JavaCardHeadline = "未找到可用 Java";
-        JavaCardDetail = "点击前往「设置」指定 Java 路径";
+        JavaCardDetail = "点击前往「设置」开启自动下载或指定 Java 路径";
     }
 
     private void UpdateMemoryCard(GameVersion? version, int modCount)

@@ -74,11 +74,13 @@ public sealed class LaunchProgressTracker
 
     public int TotalSteps => _plan.Count;
 
-    /// <summary>当前活跃阶段是否有可细分的真实进度（如下载字节/文件数或加载器安装比例）。</summary>
+    /// <summary>当前活跃阶段是否有可细分的真实进度（如下载字节/文件数、Java 自动下载或加载器安装比例）。</summary>
     public bool IsActiveStageDeterminate =>
         Outcome == LaunchOutcome.Running
         && ((ActiveStage == LaunchStage.Downloading && (TotalBytes > 0 || TotalFiles > 0))
-            || (ActiveStage == LaunchStage.InstallingLoader && _activeIndex >= 0 && _ratios[_activeIndex] > 0));
+            || (ActiveStage is LaunchStage.DetectingJava or LaunchStage.InstallingLoader or LaunchStage.ResolvingVersion
+                && _activeIndex >= 0
+                && _ratios[_activeIndex] > 0));
 
     /// <summary>当前活跃阶段自身 0~1 的进度，不掺杂静态阶段权重。</summary>
     public double ActiveStageRatio =>

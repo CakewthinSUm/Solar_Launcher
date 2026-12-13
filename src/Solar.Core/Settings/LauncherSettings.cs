@@ -27,6 +27,12 @@ public sealed class LauncherSettings
     /// <summary>自定义 Java 路径；为空时自动探测。</summary>
     public string? JavaPath { get; set; }
 
+    /// <summary>缺少合适 Java 时是否自动下载 Mojang 官方 Java 运行时（对齐 PCL 默认开启）。</summary>
+    public bool AutoDownloadJava { get; set; } = true;
+
+    /// <summary>用户手动导入的 java.exe 路径列表，持久化显示在 Java 列表中。</summary>
+    public List<string> CustomJavaPaths { get; set; } = [];
+
     /// <summary>额外 JVM 参数，一行一个。</summary>
     public string ExtraJvmArguments { get; set; } = "";
 

@@ -115,4 +115,25 @@ public class JavaRequirementTests
         Assert.False(requirement.IsSatisfiedBy(new JavaRuntime("b", "25", 25)));
         Assert.False(requirement.IsSatisfiedBy(new JavaRuntime("c", "8", 8)));
     }
+
+    [Fact]
+    public void ForWithoutResolvedVersionStillInfers26PlusAndVanillaRules()
+    {
+        var req21 = JavaRequirements.For(new GameVersion { Id = "1.21.4", MinecraftVersion = "1.21.4" });
+        Assert.Equal(21, req21.MinMajor);
+
+        var req26 = JavaRequirements.For(new GameVersion { Id = "26.2", MinecraftVersion = "26.2" });
+        Assert.Equal(25, req26.MinMajor);
+    }
+
+    [Fact]
+    public void ResolveDefaultComponent_MapsMajorRangesAndPrefersRecommended()
+    {
+        Assert.Equal("jre-legacy", new JavaRequirement(8, 8).ResolveDefaultComponent());
+        Assert.Equal("java-runtime-alpha", new JavaRequirement(16).ResolveDefaultComponent());
+        Assert.Equal("java-runtime-gamma", new JavaRequirement(17).ResolveDefaultComponent());
+        Assert.Equal("java-runtime-delta", new JavaRequirement(21).ResolveDefaultComponent());
+        Assert.Equal("java-runtime-epsilon", new JavaRequirement(25).ResolveDefaultComponent());
+        Assert.Equal("custom-component", new JavaRequirement(21, null, "custom-component").ResolveDefaultComponent());
+    }
 }

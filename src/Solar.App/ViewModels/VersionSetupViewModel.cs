@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
@@ -6,6 +7,7 @@ using Solar.Core.Content;
 using Solar.Core.Java;
 using Solar.Core.Memory;
 using Solar.Core.Paths;
+using Solar.Core.Settings;
 using Solar.Core.Versions;
 
 namespace Solar.App.ViewModels;
@@ -26,6 +28,7 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
     private readonly IMinecraftFolderService _folders;
     private readonly IContentManager _content;
     private readonly IJavaDetector _javaDetector;
+    private readonly ISettingsService _settings;
     private readonly IMemoryAllocationService _memory;
     private readonly IDialogService _dialogs;
     private readonly ILogger<VersionSetupViewModel> _logger;
@@ -35,6 +38,9 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
 
     /// <summary>载入或改名后同步界面时不要再触发一次自动保存。</summary>
     private bool _suppressAutoSave;
+    private bool _syncingJavaChoice;
+    private JavaRequirement? _currentRequirement;
+    private IReadOnlyList<JavaRuntime> _detectedRuntimes = [];
 
     /// <summary>防抖中的自动保存；新的改动会取消上一次。</summary>
     private CancellationTokenSource? _autoSaveCts;
@@ -87,6 +93,16 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
     private string _detectedJavaHint = "正在检测…";
 
     [ObservableProperty]
+    private string _requiredJavaText = "";
+
+    [ObservableProperty]
+    private JavaChoiceItem? _selectedJavaChoice;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasJavaCompatibilityWarning))]
+    private string _javaCompatibilityWarning = "";
+
+    [ObservableProperty]
     private bool _useCustomMemory;
 
     [ObservableProperty]
@@ -136,6 +152,7 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         IMinecraftFolderService folders,
         IContentManager content,
         IJavaDetector javaDetector,
+        ISettingsService settings,
         IMemoryAllocationService memory,
         IDialogService dialogs,
         ILogger<VersionSetupViewModel> logger)
@@ -145,10 +162,17 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         _folders = folders;
         _content = content;
         _javaDetector = javaDetector;
+        _settings = settings;
         _memory = memory;
         _dialogs = dialogs;
         _logger = logger;
+
+        RebuildJavaChoices();
     }
+
+    public ObservableCollection<JavaChoiceItem> JavaChoices { get; } = [];
+
+    public bool HasJavaCompatibilityWarning => !string.IsNullOrWhiteSpace(JavaCompatibilityWarning);
 
     public bool HasIcon => !string.IsNullOrEmpty(IconPath);
 
@@ -196,7 +220,42 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
 
     partial void OnCustomWindowTitleChanged(string value) => ScheduleAutoSave();
 
-    partial void OnCustomJavaPathChanged(string value) => ScheduleAutoSave();
+    partial void OnCustomJavaPathChanged(string value)
+    {
+        if (!_syncingJavaChoice)
+        {
+            _syncingJavaChoice = true;
+            try
+            {
+                SyncSelectedJavaChoice();
+            }
+            finally
+            {
+                _syncingJavaChoice = false;
+            }
+        }
+
+        UpdateJavaCompatibilityWarning();
+        ScheduleAutoSave();
+    }
+
+    partial void OnSelectedJavaChoiceChanged(JavaChoiceItem? value)
+    {
+        if (_syncingJavaChoice || value is null)
+        {
+            return;
+        }
+
+        _syncingJavaChoice = true;
+        try
+        {
+            CustomJavaPath = value.Value;
+        }
+        finally
+        {
+            _syncingJavaChoice = false;
+        }
+    }
 
     partial void OnCustomMemoryMbChanged(int value)
     {
@@ -256,7 +315,18 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
             IsFavorite = _instance.IsFavorite;
             IsHidden = _instance.IsHidden;
 
-            CustomJavaPath = _instance.JavaPath ?? "";
+            _currentRequirement = JavaRequirements.For(_instance);
+            RequiredJavaText = $"该版本要求：{_currentRequirement.Describe()}";
+
+            _syncingJavaChoice = true;
+            try
+            {
+                CustomJavaPath = _instance.JavaPath ?? "";
+            }
+            finally
+            {
+                _syncingJavaChoice = false;
+            }
             UseCustomMemory = _instance.MaxMemoryMb is not null;
             CustomMemoryMb = MemoryAllocator.Clamp(_instance.MaxMemoryMb ?? 4096);
             CustomWindowTitle = _instance.CustomWindowTitle ?? "";
@@ -317,15 +387,129 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
     {
         try
         {
-            var runtimes = await _javaDetector.DetectAsync();
-            DetectedJavaHint = runtimes.Count == 0
+            _detectedRuntimes = await _javaDetector.DetectAsync();
+            RebuildJavaChoices();
+            UpdateJavaCompatibilityWarning();
+
+            DetectedJavaHint = _detectedRuntimes.Count == 0
                 ? "未检测到全局 Java，可留空并在全局设置配置或手动指定路径"
-                : "已检测到 Java：" + string.Join("；", runtimes.Select(r => r.ToString()));
+                : "已检测到 Java：" + string.Join("；", _detectedRuntimes.Select(r => r.ToString()));
         }
         catch
         {
             DetectedJavaHint = "";
         }
+    }
+
+    private void RebuildJavaChoices()
+    {
+        _syncingJavaChoice = true;
+        try
+        {
+            JavaChoices.Clear();
+            JavaChoices.Add(new JavaChoiceItem(
+                "",
+                "跟随全局设置",
+                "使用全局设置页中的 Java 配置"));
+            JavaChoices.Add(new JavaChoiceItem(
+                JavaSelectionValues.Auto,
+                "自动选择合适的 Java",
+                "忽略全局固定 Java，按当前版本要求自动匹配"));
+
+            var recommended = _currentRequirement is not null && _detectedRuntimes.Count > 0
+                ? _javaDetector.Select(_detectedRuntimes, _currentRequirement)
+                : null;
+
+            foreach (var runtime in _detectedRuntimes)
+            {
+                var compatible = _currentRequirement?.IsSatisfiedBy(runtime) ?? true;
+                var suffix = recommended is not null
+                             && string.Equals(recommended.Path, runtime.Path, StringComparison.OrdinalIgnoreCase)
+                    ? " · 推荐"
+                    : compatible
+                        ? ""
+                        : " · 不兼容";
+
+                JavaChoices.Add(new JavaChoiceItem(
+                    runtime.Path,
+                    runtime.DisplayName + suffix,
+                    runtime.Path));
+            }
+
+            SyncSelectedJavaChoice();
+        }
+        finally
+        {
+            _syncingJavaChoice = false;
+        }
+    }
+
+    private void SyncSelectedJavaChoice()
+    {
+        var current = (CustomJavaPath ?? "").Trim();
+        SelectedJavaChoice = JavaChoices.FirstOrDefault(c =>
+            string.Equals(c.Value, current, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void UpdateJavaCompatibilityWarning()
+    {
+        if (_currentRequirement is null)
+        {
+            JavaCompatibilityWarning = "";
+            return;
+        }
+
+        var path = (CustomJavaPath ?? "").Trim();
+        if (string.Equals(path, JavaSelectionValues.Auto, StringComparison.OrdinalIgnoreCase))
+        {
+            if (_detectedRuntimes.Count > 0
+                && _javaDetector.Select(_detectedRuntimes, _currentRequirement) is null
+                && !_settings.Current.AutoDownloadJava)
+            {
+                JavaCompatibilityWarning =
+                    $"已检测的 Java 均不满足 {_currentRequirement.Describe()}，且全局设置已关闭自动下载。";
+                return;
+            }
+
+            JavaCompatibilityWarning = "";
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(path))
+        {
+            var match = _detectedRuntimes.FirstOrDefault(r =>
+                string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (match is not null && !_currentRequirement.IsSatisfiedBy(match))
+            {
+                JavaCompatibilityWarning =
+                    $"当前指定的 Java {match.MajorVersion}（{match.Version}）不满足版本要求（{_currentRequirement.Describe()}），可能导致无法启动。";
+                return;
+            }
+
+            if (match is null && !File.Exists(path) && !Directory.Exists(path))
+            {
+                JavaCompatibilityWarning = $"找不到指定的 Java 路径：{path}";
+                return;
+            }
+
+            JavaCompatibilityWarning = "";
+            return;
+        }
+
+        var globalPath = _settings.Current.JavaPath;
+        if (!string.IsNullOrWhiteSpace(globalPath))
+        {
+            var globalMatch = _detectedRuntimes.FirstOrDefault(r =>
+                string.Equals(r.Path, globalPath, StringComparison.OrdinalIgnoreCase));
+            if (globalMatch is not null && !_currentRequirement.IsSatisfiedBy(globalMatch))
+            {
+                JavaCompatibilityWarning =
+                    $"全局固定的 Java {globalMatch.MajorVersion} 不满足当前版本要求（{_currentRequirement.Describe()}），建议选择“自动选择合适的 Java”。";
+                return;
+            }
+        }
+
+        JavaCompatibilityWarning = "";
     }
 
     private static string FormatMb(int mb) => mb >= 1024 ? $"{mb / 1024.0:0.#} GB" : $"{mb} MB";
@@ -423,7 +607,24 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
             var file = await picker.PickSingleFileAsync();
             if (!string.IsNullOrEmpty(file?.Path))
             {
-                CustomJavaPath = file.Path;
+                var probed = await _javaDetector.ProbeAsync(file.Path);
+                if (probed is not null)
+                {
+                    var customList = _settings.Current.CustomJavaPaths;
+                    if (!customList.Any(p => string.Equals(p, probed.Path, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        customList.Add(probed.Path);
+                        await _settings.SaveAsync();
+                        _javaDetector.InvalidateCache();
+                    }
+
+                    await DetectJavaHintAsync();
+                    CustomJavaPath = probed.Path;
+                }
+                else
+                {
+                    CustomJavaPath = file.Path;
+                }
             }
         }
         catch (Exception ex)

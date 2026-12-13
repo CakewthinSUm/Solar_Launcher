@@ -8,6 +8,7 @@ public class JavaDetectorTests
 {
     [Theory]
     [InlineData("1.8.0_402", 8)]
+    [InlineData("8u51", 8)]
     [InlineData("17.0.9", 17)]
     [InlineData("21", 21)]
     [InlineData("21.0.1+12-LTS", 21)]
@@ -63,5 +64,81 @@ public class JavaDetectorTests
     {
         Assert.Equal("j8.exe", CreateDetector().Select(Runtimes(), new JavaRequirement(8, 8))!.Path);
         Assert.Null(CreateDetector().Select([Runtimes()[2]], new JavaRequirement(8, 8)));
+    }
+
+    [Fact]
+    public void CompareVersion_OrdersMinorPatchAndUpdate()
+    {
+        Assert.True(JavaDetector.CompareVersion("1.8.0_402", "1.8.0_392") > 0);
+        Assert.True(JavaDetector.CompareVersion("21.0.5+11-LTS", "21.0.4+7") > 0);
+        Assert.Equal(0, JavaDetector.CompareVersion("17.0.9", "17.0.9"));
+    }
+
+    [Fact]
+    public void Select_Prefers64BitAndLatestMinorWithinMajor()
+    {
+        JavaRuntime[] candidates =
+        [
+            new("j21-32.exe", "21.0.6", 21, Is64Bit: false),
+            new("j21-old.exe", "21.0.1", 21, Is64Bit: true, IsJdk: false),
+            new("j21-new-jre.exe", "21.0.5", 21, Is64Bit: true, IsJdk: false),
+            new("j21-new-jdk.exe", "21.0.5", 21, Is64Bit: true, IsJdk: true),
+        ];
+
+        var selected = CreateDetector().Select(candidates, new JavaRequirement(21));
+        Assert.NotNull(selected);
+        Assert.Equal("j21-new-jdk.exe", selected.Path);
+    }
+
+    [Fact]
+    public void ParseReleaseImplementor_ExtractsVendorAndIgnoresNa()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "solar-rel-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var releasePath = Path.Combine(dir, "release");
+            File.WriteAllText(releasePath, "JAVA_VERSION=\"21.0.5\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\n");
+            Assert.Equal("Eclipse Adoptium", JavaDetector.ParseReleaseImplementor(releasePath));
+
+            File.WriteAllText(releasePath, "IMPLEMENTOR=\"N/A\"\n");
+            Assert.Null(JavaDetector.ParseReleaseImplementor(releasePath));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("OpenJDK Runtime Environment Microsoft-10377968", "Microsoft")]
+    [InlineData("OpenJDK Runtime Environment Temurin-21.0.5+11", "Eclipse Temurin")]
+    [InlineData("OpenJDK Runtime Environment Zulu21.38+21-CA", "Azul Zulu")]
+    [InlineData("OpenJDK Runtime Environment Corretto-21.0.5.11.1", "Amazon Corretto")]
+    public void ParseVendorFromStderr_DetectsCommonVendors(string stderr, string expected)
+    {
+        Assert.Equal(expected, JavaDetector.ParseVendorFromStderr(stderr));
+    }
+
+    [Fact]
+    public void ResolveJavaExecutablePath_HandlesDirectoryAndJavaw()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "solar-jpath-" + Guid.NewGuid().ToString("N")[..8]);
+        var bin = Path.Combine(dir, "bin");
+        Directory.CreateDirectory(bin);
+        try
+        {
+            var javaExe = Path.Combine(bin, "java.exe");
+            var javawExe = Path.Combine(bin, "javaw.exe");
+            File.WriteAllBytes(javaExe, []);
+            File.WriteAllBytes(javawExe, []);
+
+            Assert.Equal(Path.GetFullPath(javaExe), JavaDetector.ResolveJavaExecutablePath(dir));
+            Assert.Equal(Path.GetFullPath(javaExe), JavaDetector.ResolveJavaExecutablePath(javawExe));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 }
