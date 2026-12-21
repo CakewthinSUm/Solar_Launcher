@@ -562,11 +562,7 @@ public sealed partial class HomeViewModel : ViewModelBase
             return;
         }
 
-        if (!IsLaunchCardOpen)
-        {
-            SelectedVersion = version;
-        }
-
+        SelectedVersion = version;
         await LaunchAsync();
     }
 

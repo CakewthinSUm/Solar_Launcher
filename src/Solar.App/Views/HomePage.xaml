@@ -11,6 +11,10 @@
     xmlns:vm="using:Solar.App.ViewModels"
     mc:Ignorable="d">
 
+    <views:PageBase.KeyboardAccelerators>
+        <KeyboardAccelerator Key="Enter" Invoked="LaunchKeyboardAccelerator_Invoked" />
+    </views:PageBase.KeyboardAccelerators>
+
     <Grid>
         <ScrollViewer>
             <StackPanel
@@ -726,6 +730,7 @@
                                 <Grid>
                                     <!-- 整卡点击选中该版本；右侧操作按钮作为兄弟元素放在上层，避免按钮嵌套 -->
                                     <Button
+                                        x:Name="QuickCardButton"
                                         Padding="12,10,84,10"
                                         HorizontalAlignment="Stretch"
                                         HorizontalContentAlignment="Stretch"
@@ -734,7 +739,8 @@
                                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                         BorderThickness="1"
                                         Click="QuickCard_Click"
-                                        CornerRadius="{StaticResource ControlCornerRadius}">
+                                        CornerRadius="{StaticResource ControlCornerRadius}"
+                                        Tag="{x:Bind Version}">
                                         <Grid ColumnSpacing="12">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
@@ -803,6 +809,7 @@
                                             AutomationProperties.Name="立即启动"
                                             Click="QuickCardLaunch_Click"
                                             Style="{StaticResource SubtleButtonStyle}"
+                                            Tag="{x:Bind Version}"
                                             ToolTipService.ToolTip="立即启动此版本">
                                             <FontIcon
                                                 FontSize="13"
@@ -817,6 +824,7 @@
                                             AutomationProperties.Name="收藏"
                                             Click="QuickCardFavorite_Click"
                                             Style="{StaticResource SubtleButtonStyle}"
+                                            Tag="{x:Bind Version}"
                                             ToolTipService.ToolTip="收藏 / 取消收藏">
                                             <Grid>
                                                 <FontIcon
