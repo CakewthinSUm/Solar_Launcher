@@ -139,27 +139,35 @@ public sealed partial class HomePage : PageBase
 
     private void QuickCard_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: HomeVersionCardItem item })
+        if (TryGetQuickCardVersion(sender) is { } version)
         {
-            ViewModel.SelectVersionCommand.Execute(item.Version);
+            ViewModel.SelectVersionCommand.Execute(version);
         }
     }
 
     private void QuickCardLaunch_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: HomeVersionCardItem item })
+        if (TryGetQuickCardVersion(sender) is { } version)
         {
-            ViewModel.QuickLaunchVersionCommand.Execute(item.Version);
+            ViewModel.QuickLaunchVersionCommand.Execute(version);
         }
     }
 
     private void QuickCardFavorite_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: HomeVersionCardItem item })
+        if (TryGetQuickCardVersion(sender) is { } version)
         {
-            ViewModel.ToggleFavoriteCommand.Execute(item.Version);
+            ViewModel.ToggleFavoriteCommand.Execute(version);
         }
     }
+
+    private static GameVersion? TryGetQuickCardVersion(object sender) =>
+        sender switch
+        {
+            FrameworkElement { Tag: GameVersion version } => version,
+            FrameworkElement { DataContext: HomeVersionCardItem item } => item.Version,
+            _ => null,
+        };
 
     private void StatusInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args) =>
         ViewModel.StatusMessage = null;
