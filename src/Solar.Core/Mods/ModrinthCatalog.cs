@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Solar.Core.Content;
 using Solar.Core.Versions;
 
 namespace Solar.Core.Mods;
@@ -99,6 +100,12 @@ internal static class ModrinthDtos
         public long Size { get; set; }
         public bool Primary { get; set; }
         public Dictionary<string, string>? Hashes { get; set; }
+    }
+
+    internal sealed class VersionFilesRequest
+    {
+        public List<string> Hashes { get; set; } = [];
+        public string Algorithm { get; set; } = "sha1";
     }
 
     internal sealed class CategoryDto
@@ -260,6 +267,113 @@ public sealed class ModrinthCatalog(ModHttp http, ModCache cache) : IModCatalog
 
         await cache.WriteCategoriesAsync(Source, categories, ct, cacheKey).ConfigureAwait(false);
         return categories;
+    }
+
+    /// <summary>
+    /// 通过 Modrinth 的 <c>POST v2/version_files</c> + <c>GET v2/projects?ids=…</c>
+    /// 批量反查本地文件的真实项目标题、简介、图标与版本信息。
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, ContentOnlineMatch>> LookupBySha1Async(
+        IReadOnlyCollection<string> sha1Hashes,
+        CancellationToken ct = default)
+    {
+        var normalized = sha1Hashes
+            .Where(h => !string.IsNullOrWhiteSpace(h))
+            .Select(h => h.Trim().ToLowerInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var matches = new Dictionary<string, ContentOnlineMatch>(StringComparer.OrdinalIgnoreCase);
+        if (normalized.Count == 0)
+        {
+            return matches;
+        }
+
+        const int BatchSize = 50;
+        var hashToVersion = new Dictionary<string, ModrinthDtos.VersionDto>(StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < normalized.Count; i += BatchSize)
+        {
+            ct.ThrowIfCancellationRequested();
+            var chunk = normalized.Skip(i).Take(BatchSize).ToList();
+            var url = new Uri(Base, "version_files");
+            var response = await http.PostJsonAsync<Dictionary<string, ModrinthDtos.VersionDto>>(
+                url,
+                new ModrinthDtos.VersionFilesRequest { Hashes = chunk, Algorithm = "sha1" },
+                Json,
+                ct).ConfigureAwait(false);
+
+            foreach (var (hash, dto) in response)
+            {
+                if (!string.IsNullOrWhiteSpace(dto.ProjectId))
+                {
+                    hashToVersion[hash.ToLowerInvariant()] = dto;
+                }
+            }
+        }
+
+        if (hashToVersion.Count == 0)
+        {
+            return matches;
+        }
+
+        var projectIds = hashToVersion.Values
+            .Select(v => v.ProjectId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        var projectsById = new Dictionary<string, ModProject>(StringComparer.Ordinal);
+        for (var i = 0; i < projectIds.Count; i += BatchSize)
+        {
+            ct.ThrowIfCancellationRequested();
+            var chunk = projectIds.Skip(i).Take(BatchSize).ToList();
+            var idsJson = JsonSerializer.Serialize(chunk);
+            var url = new Uri(Base, $"projects?ids={Uri.EscapeDataString(idsJson)}");
+            var dtos = await http.GetJsonAsync<List<ModrinthDtos.ProjectDto>>(url, Json, ct).ConfigureAwait(false);
+
+            foreach (var dto in dtos)
+            {
+                var project = ToProject(dto);
+                if (!string.IsNullOrWhiteSpace(project.Id))
+                {
+                    projectsById[project.Id] = project;
+                }
+            }
+        }
+
+        foreach (var (hash, version) in hashToVersion)
+        {
+            if (!projectsById.TryGetValue(version.ProjectId, out var project))
+            {
+                continue;
+            }
+
+            var loaders = version.Loaders
+                .Select(ModLoaderMapping.FromModrinth)
+                .Where(l => l is not null)
+                .Select(l => l!.Value)
+                .Distinct()
+                .ToList();
+
+            var releaseType = version.VersionType?.ToLowerInvariant() switch
+            {
+                "beta" => ModReleaseType.Beta,
+                "alpha" => ModReleaseType.Alpha,
+                _ => ModReleaseType.Release,
+            };
+
+            matches[hash] = new ContentOnlineMatch(
+                Project: project,
+                VersionId: string.IsNullOrWhiteSpace(version.Id) ? null : version.Id,
+                VersionNumber: string.IsNullOrWhiteSpace(version.VersionNumber) ? null : version.VersionNumber,
+                VersionName: string.IsNullOrWhiteSpace(version.Name) ? null : version.Name,
+                GameVersions: version.GameVersions,
+                Loaders: loaders,
+                PublishedAt: version.DatePublished,
+                ReleaseType: releaseType);
+        }
+
+        return matches;
     }
 
     /// <summary>

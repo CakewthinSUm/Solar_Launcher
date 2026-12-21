@@ -296,7 +296,7 @@ public sealed partial class MainWindow : Window
         NavigationViewItem? target = pageType switch
         {
             var t when t == typeof(HomePage) => HomeNavItem,
-            var t when t == typeof(VersionsPage) || t == typeof(VersionSetupPage) || t == typeof(ContentPage) => ManageNavItem,
+            var t when t == typeof(VersionsPage) || t == typeof(VersionSetupPage) || t == typeof(ContentPage) || t == typeof(ContentDetailPage) => ManageNavItem,
             var t when t == typeof(AccountsPage) => AccountsNavItem,
             var t when t == typeof(SettingsPage) => SettingsNavItem,
             var t when t == typeof(DownloadPage) || t == typeof(VersionCreatePage) => MinecraftNavItem,

@@ -11,7 +11,13 @@
     mc:Ignorable="d">
 
     <!-- 底部不留内边距，列表铺到窗口下边缘；ListView 自己滚动，绝不外包 ScrollViewer -->
-    <Grid Padding="24,16,24,0" RowSpacing="12">
+    <Grid
+        AllowDrop="True"
+        DragLeave="Page_DragLeave"
+        DragOver="Page_DragOver"
+        Drop="Page_Drop"
+        Padding="24,16,24,0"
+        RowSpacing="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -105,18 +111,19 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
                         <TextBox
                             Grid.Column="0"
                             AutomationProperties.Name="搜索内容"
-                            PlaceholderText="筛选名称…"
+                            PlaceholderText="{x:Bind ViewModel.SearchPlaceholder, Mode=OneWay}"
                             Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
                         <Button
                             Grid.Column="1"
                             Click="ImportFiles_Click"
-                            Content="导入文件…"
+                            Content="{x:Bind ViewModel.ImportFilesButtonText, Mode=OneWay}"
                             Visibility="{x:Bind ViewModel.CanImportFiles, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
 
                         <Button
@@ -127,25 +134,56 @@
 
                         <Button
                             Grid.Column="3"
+                            Command="{x:Bind ViewModel.CheckUpdatesCommand}"
+                            Content="检查更新"
+                            IsEnabled="{x:Bind ViewModel.CanCheckUpdates, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.CheckUpdatesTooltip, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.CanToggleEnabled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+
+                        <Button
+                            Grid.Column="4"
                             Command="{x:Bind ViewModel.OpenFolderCommand}"
                             Content="打开文件夹"
                             IsEnabled="{x:Bind ViewModel.HasActiveVersion, Mode=OneWay}" />
 
                         <Button
-                            Grid.Column="4"
+                            Grid.Column="5"
                             Command="{x:Bind ViewModel.LoadCommand}"
                             Content="刷新"
                             IsEnabled="{x:Bind ViewModel.HasActiveVersion, Mode=OneWay}" />
                     </Grid>
 
-                    <TextBlock
-                        Style="{StaticResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        FontFamily="Consolas"
-                        IsTextSelectionEnabled="True"
-                        Text="{x:Bind ViewModel.ContentDirectory, Mode=OneWay}"
-                        TextWrapping="Wrap"
-                        Visibility="{x:Bind ViewModel.ContentDirectory, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            FontFamily="Consolas"
+                            IsTextSelectionEnabled="True"
+                            Text="{x:Bind ViewModel.ContentDirectory, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.ContentDirectory, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
+
+                        <StackPanel
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal"
+                            Spacing="6"
+                            Visibility="{x:Bind ViewModel.IsEnriching, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                            <ProgressRing Width="12" Height="12" IsActive="{x:Bind ViewModel.IsEnriching, Mode=OneWay}" />
+                            <TextBlock
+                                VerticalAlignment="Center"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Text="{x:Bind ViewModel.EnrichHint, Mode=OneWay}" />
+                        </StackPanel>
+                    </Grid>
 
                     <Grid
                         ColumnSpacing="12"
@@ -162,6 +200,7 @@
                             <SelectorBarItem Tag="All" Text="{x:Bind ViewModel.AllFilterText, Mode=OneWay}" />
                             <SelectorBarItem Tag="Enabled" Text="{x:Bind ViewModel.EnabledFilterText, Mode=OneWay}" />
                             <SelectorBarItem Tag="Disabled" Text="{x:Bind ViewModel.DisabledFilterText, Mode=OneWay}" />
+                            <SelectorBarItem Tag="Updatable" Text="{x:Bind ViewModel.UpdatableFilterText, Mode=OneWay}" />
                         </SelectorBar>
 
                         <StackPanel
@@ -188,6 +227,11 @@
                                 Orientation="Horizontal"
                                 Spacing="8"
                                 Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
+                                <Button
+                                    Command="{x:Bind ViewModel.UpdateAllCommand}"
+                                    Content="{x:Bind ViewModel.UpdateAllButtonText, Mode=OneWay}"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    Visibility="{x:Bind ViewModel.HasAvailableUpdates, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                                 <Button
                                     Command="{x:Bind ViewModel.EnableAllCommand}"
                                     Content="全部启用"
@@ -222,6 +266,8 @@
                 x:Name="ContentListView"
                 ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
                 Padding="0,0,0,16"
+                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                ScrollViewer.HorizontalScrollMode="Disabled"
                 SelectionChanged="ContentListView_SelectionChanged"
                 SelectionMode="Single">
                 <ListView.ItemContainerStyle>
@@ -232,24 +278,106 @@
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="vm:ContentListItemViewModel">
-                        <Grid ColumnSpacing="12" Padding="0,8">
+                        <Grid
+                            Background="Transparent"
+                            ColumnSpacing="12"
+                            DoubleTapped="ItemRow_DoubleTapped"
+                            Padding="0,8">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel
+                            <!-- 图标：优先本地提取图标，其次在线图标，最后首字母 / 世界图标占位 -->
+                            <Grid
                                 Grid.Column="0"
+                                Width="40"
+                                Height="40"
+                                VerticalAlignment="Center"
+                                Opacity="{x:Bind RowOpacity, Mode=OneWay}">
+                                <Border
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    CornerRadius="8"
+                                    Visibility="{x:Bind ShowFallbackIcon, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                    <Grid>
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            Text="{x:Bind Initial, Mode=OneWay}"
+                                            Visibility="{x:Bind ShowInitial, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                        <FontIcon
+                                            FontSize="18"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Glyph="&#xE774;"
+                                            Visibility="{x:Bind ShowSaveGlyph, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    </Grid>
+                                </Border>
+                                <Border
+                                    CornerRadius="8"
+                                    Visibility="{x:Bind HasLocalIcon, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                    <Border.Background>
+                                        <ImageBrush
+                                            ImageSource="{x:Bind IconPath, Mode=OneWay, Converter={StaticResource PathToImageSource}}"
+                                            Stretch="UniformToFill" />
+                                    </Border.Background>
+                                </Border>
+                                <Border
+                                    CornerRadius="8"
+                                    Visibility="{x:Bind HasOnlineIcon, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                    <Image
+                                        ImageFailed="OnlineIcon_ImageFailed"
+                                        Source="{x:Bind views:ContentPage.ToOnlineImageSource(OnlineIconUrl), Mode=OneWay}"
+                                        Stretch="Uniform" />
+                                </Border>
+                            </Grid>
+
+                            <!-- 资源真实名称、版本/状态徽章、简介与元信息 -->
+                            <StackPanel
+                                Grid.Column="1"
                                 VerticalAlignment="Center"
                                 Opacity="{x:Bind RowOpacity, Mode=OneWay}"
                                 Spacing="2">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Grid HorizontalAlignment="Left" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock
+                                        Grid.Column="0"
                                         VerticalAlignment="Center"
                                         Style="{StaticResource BodyStrongTextBlockStyle}"
                                         Text="{x:Bind DisplayName, Mode=OneWay}"
                                         TextTrimming="CharacterEllipsis" />
                                     <Border
+                                        Grid.Column="1"
+                                        Padding="6,1"
+                                        VerticalAlignment="Center"
+                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        CornerRadius="4"
+                                        Visibility="{x:Bind HasVersion, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                        <TextBlock
+                                            FontSize="11"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="{x:Bind VersionText, Mode=OneWay}" />
+                                    </Border>
+                                    <Border
+                                        Grid.Column="2"
+                                        Padding="6,1"
+                                        VerticalAlignment="Center"
+                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                        CornerRadius="4"
+                                        Visibility="{x:Bind HasUpdate, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                        <TextBlock
+                                            FontSize="11"
+                                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                            Text="{x:Bind UpdateBadgeText, Mode=OneWay}" />
+                                    </Border>
+                                    <Border
+                                        Grid.Column="3"
                                         Padding="6,1"
                                         VerticalAlignment="Center"
                                         Background="{ThemeResource ControlFillColorSecondaryBrush}"
@@ -260,24 +388,62 @@
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             Text="已禁用" />
                                     </Border>
-                                </StackPanel>
+                                </Grid>
+
                                 <TextBlock
+                                    MaxLines="1"
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Text="{x:Bind MetaText, Mode=OneWay}" />
+                                    Text="{x:Bind Description, Mode=OneWay}"
+                                    TextTrimming="CharacterEllipsis"
+                                    Visibility="{x:Bind HasDescription, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    Text="{x:Bind MetaLine, Mode=OneWay}"
+                                    TextTrimming="CharacterEllipsis" />
                             </StackPanel>
 
+                            <!-- 操作按钮：更新、启用/禁用、详情与更多菜单 -->
                             <StackPanel
-                                Grid.Column="1"
+                                Grid.Column="2"
                                 VerticalAlignment="Center"
                                 Orientation="Horizontal"
                                 Spacing="8">
+                                <ProgressRing
+                                    Width="16"
+                                    Height="16"
+                                    IsActive="{x:Bind IsUpdating, Mode=OneWay}"
+                                    Visibility="{x:Bind IsUpdating, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                <Button
+                                    Click="UpdateItem_Click"
+                                    Content="更新"
+                                    IsEnabled="{x:Bind CanUpdateItem, Mode=OneWay}"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    Visibility="{x:Bind HasUpdate, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                                 <Button
                                     Click="TogglePackEnabled_Click"
                                     Content="{x:Bind ToggleButtonText, Mode=OneWay}"
                                     Visibility="{x:Bind CanToggle, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                <Button Click="Reveal_Click" Content="定位" />
-                                <Button Click="Delete_Click" Content="删除" />
+                                <Button Click="Details_Click" Content="详情" />
+                                <Button
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    AutomationProperties.Name="更多操作"
+                                    ToolTipService.ToolTip="更多操作">
+                                    <FontIcon FontSize="14" Glyph="&#xE712;" />
+                                    <Button.Flyout>
+                                        <MenuFlyout>
+                                            <MenuFlyoutItem Click="Details_Click" Text="查看详情" />
+                                            <MenuFlyoutItem Click="Reveal_Click" Text="在资源管理器中定位" />
+                                            <MenuFlyoutItem Click="CopyFileName_Click" Text="复制完整文件名" />
+                                            <MenuFlyoutSeparator />
+                                            <MenuFlyoutItem Click="Delete_Click" Text="删除" />
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                </Button>
                             </StackPanel>
                         </Grid>
                     </DataTemplate>
@@ -298,5 +464,38 @@
                     TextWrapping="Wrap" />
             </StackPanel>
         </Grid>
+
+        <!-- 拖拽文件 / 压缩包导入时的视觉提示浮层 -->
+        <Border
+            x:Name="DropOverlay"
+            Grid.RowSpan="4"
+            Margin="0,0,0,16"
+            Background="{ThemeResource LayerFillColorAltBrush}"
+            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+            BorderThickness="2"
+            CornerRadius="8"
+            IsHitTestVisible="False"
+            Opacity="0.94"
+            Visibility="Collapsed">
+            <StackPanel
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="8">
+                <FontIcon
+                    HorizontalAlignment="Center"
+                    FontSize="36"
+                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                    Glyph="&#xE896;" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="{x:Bind ViewModel.DropOverlayTitle, Mode=OneWay}" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind ViewModel.DropOverlayHint, Mode=OneWay}" />
+            </StackPanel>
+        </Border>
     </Grid>
 </views:PageBase>

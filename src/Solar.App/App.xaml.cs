@@ -81,6 +81,7 @@ public partial class App : Application
         services.AddTransient<AddonInstallDialogViewModel>();
         services.AddTransient<ModpackInstallDialogViewModel>();
         services.AddTransient<ContentViewModel>();
+        services.AddTransient<ContentDetailViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<AccountsViewModel>();
         services.AddTransient<HomePage>();
@@ -91,6 +92,7 @@ public partial class App : Application
         services.AddTransient<AddonDownloadPage>();
         services.AddTransient<AddonProjectPage>();
         services.AddTransient<ContentPage>();
+        services.AddTransient<ContentDetailPage>();
         services.AddTransient<SettingsPage>();
         services.AddTransient<AccountsPage>();
 

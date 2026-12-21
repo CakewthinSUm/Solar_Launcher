@@ -28,6 +28,13 @@ public interface IModCatalog
     Task<IReadOnlyList<ModCategory>> GetCategoriesAsync(
         ModProjectType type = ModProjectType.Mod,
         CancellationToken ct = default);
+
+    /// <summary>按文件 SHA-1 批量反查对应的在线版本与项目（不支持的源返回空字典）。</summary>
+    Task<IReadOnlyDictionary<string, Solar.Core.Content.ContentOnlineMatch>> LookupBySha1Async(
+        IReadOnlyCollection<string> sha1Hashes,
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<string, Solar.Core.Content.ContentOnlineMatch>>(
+            new Dictionary<string, Solar.Core.Content.ContentOnlineMatch>(StringComparer.OrdinalIgnoreCase));
 }
 
 /// <summary>
@@ -69,4 +76,11 @@ public interface IModCatalogService
         string? gameVersion,
         ModLoader? loader,
         CancellationToken ct = default);
+
+    /// <summary>按文件 SHA-1 批量反查在线项目信息（用于识别本地 Mod / 资源包 / 光影）。</summary>
+    Task<IReadOnlyDictionary<string, Solar.Core.Content.ContentOnlineMatch>> LookupBySha1Async(
+        IReadOnlyCollection<string> sha1Hashes,
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<string, Solar.Core.Content.ContentOnlineMatch>>(
+            new Dictionary<string, Solar.Core.Content.ContentOnlineMatch>(StringComparer.OrdinalIgnoreCase));
 }
