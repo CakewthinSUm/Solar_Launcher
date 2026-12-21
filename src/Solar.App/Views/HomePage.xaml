@@ -11,6 +11,10 @@
     xmlns:vm="using:Solar.App.ViewModels"
     mc:Ignorable="d">
 
+    <views:PageBase.KeyboardAccelerators>
+        <KeyboardAccelerator Key="Enter" Invoked="LaunchKeyboardAccelerator_Invoked" />
+    </views:PageBase.KeyboardAccelerators>
+
     <Grid>
         <ScrollViewer>
             <StackPanel
@@ -726,6 +730,7 @@
                                 <Grid>
                                     <!-- 整卡点击选中该版本；右侧操作按钮作为兄弟元素放在上层，避免按钮嵌套 -->
                                     <Button
+                                        x:Name="QuickCardButton"
                                         Padding="12,10,84,10"
                                         HorizontalAlignment="Stretch"
                                         HorizontalContentAlignment="Stretch"

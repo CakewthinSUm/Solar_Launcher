@@ -2,6 +2,8 @@ using System.ComponentModel;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Solar.App.ViewModels;
@@ -168,6 +170,45 @@ public sealed partial class HomePage : PageBase
             FrameworkElement { DataContext: HomeVersionCardItem item } => item.Version,
             _ => null,
         };
+
+    private void LaunchKeyboardAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (ViewModel.IsLaunching || ShouldIgnoreEnterLaunch())
+        {
+            return;
+        }
+
+        if (ViewModel.LaunchCommand.CanExecute(null))
+        {
+            args.Handled = true;
+            ViewModel.LaunchCommand.Execute(null);
+        }
+    }
+
+    private bool ShouldIgnoreEnterLaunch()
+    {
+        if (XamlRoot is null)
+        {
+            return true;
+        }
+
+        if (VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot)
+            .Any(popup => popup.IsOpen && popup.Child is not ToolTip))
+        {
+            return true;
+        }
+
+        var focused = FocusManager.GetFocusedElement(XamlRoot);
+        return focused switch
+        {
+            NavigationViewItem navItem => !navItem.IsSelected,
+            TextBox or RichEditBox or PasswordBox or AutoSuggestBox or NumberBox or ComboBox
+                or SelectorBarItem or ListViewItem or MenuFlyoutItem => true,
+            Button { Name: "QuickCardButton" } => false,
+            ButtonBase => true,
+            _ => false,
+        };
+    }
 
     private void StatusInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args) =>
         ViewModel.StatusMessage = null;
