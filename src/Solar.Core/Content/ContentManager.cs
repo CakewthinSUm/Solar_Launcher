@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Solar.Core.Paths;
 
 namespace Solar.Core.Content;
@@ -39,6 +40,23 @@ public interface IContentManager
 
     /// <summary>在资源管理器里打开指定目录（需要时自动创建）。</summary>
     void OpenDirectory(string directoryPath, bool createIfMissing = true);
+
+    /// <summary>
+    /// 将存档文件夹压缩为 ZIP 压缩包（根路径保留存档文件夹名，解压到 <c>saves/</c> 即可直接游玩）。
+    /// 先写入同目录临时文件再原子替换目标路径。
+    /// </summary>
+    Task<int> ExportSaveZipAsync(
+        string gameDirectory,
+        ContentPack savePack,
+        string destinationZipPath,
+        IProgress<(int Completed, int Total)>? progress = null,
+        CancellationToken ct = default);
+
+    /// <summary>在资源管理器里定位任意已存在的文件或文件夹。</summary>
+    void RevealPath(string path);
+
+    /// <summary>尝试解析存档 ZIP 内将要导入的目标文件夹名；不是有效存档 ZIP 时返回 null。</summary>
+    string? TryResolveSaveZipFolderName(string zipPath) => null;
 
     /// <summary>
     /// 检查来源能否放进该类内容目录；不能时给出可直接展示给用户的原因。
@@ -133,6 +151,12 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         }
 
         var isSourceDirectory = Directory.Exists(normalizedSource);
+        if (kind == ContentKind.Saves && !isSourceDirectory)
+        {
+            await ImportSaveZipAsync(gameDirectory, normalizedSource, overwrite, ct).ConfigureAwait(false);
+            return;
+        }
+
         var directory = GetContentDirectory(kind, gameDirectory);
         Directory.CreateDirectory(directory);
 
@@ -224,7 +248,18 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
 
         if (kind == ContentKind.Saves)
         {
-            error = "存档必须是解压后的世界文件夹。";
+            if (File.Exists(sourcePath) && Path.GetExtension(sourcePath).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                if (TryInspectSaveZip(sourcePath, out _, out _, out var zipError))
+                {
+                    return true;
+                }
+
+                error = zipError;
+                return false;
+            }
+
+            error = "存档必须是解压后的世界文件夹，或包含 level.dat 的 .zip 压缩包。";
             return false;
         }
 
@@ -308,9 +343,11 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
             GetModified(targetPath));
     }
 
-    public void RevealInExplorer(ContentPack pack)
+    public void RevealInExplorer(ContentPack pack) => RevealPath(pack.FullPath);
+
+    public void RevealPath(string path)
     {
-        if (!File.Exists(pack.FullPath) && !Directory.Exists(pack.FullPath))
+        if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
         {
             return;
         }
@@ -321,7 +358,7 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
             using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = $"/select,\"{pack.FullPath}\"",
+                Arguments = $"/select,\"{path}\"",
                 UseShellExecute = true,
             });
         }
@@ -329,6 +366,345 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         {
             // 资源管理器启动失败不影响主流程
         }
+    }
+
+    public async Task<int> ExportSaveZipAsync(
+        string gameDirectory,
+        ContentPack savePack,
+        string destinationZipPath,
+        IProgress<(int Completed, int Total)>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!savePack.IsDirectory)
+        {
+            throw new InvalidOperationException("只能打包存档文件夹。");
+        }
+
+        if (string.IsNullOrWhiteSpace(destinationZipPath))
+        {
+            throw new ArgumentException("保存路径不能为空。", nameof(destinationZipPath));
+        }
+
+        var savesDir = GetContentDirectory(ContentKind.Saves, gameDirectory);
+        var fullSource = Path.GetFullPath(savePack.FullPath);
+        if (!IsInside(savesDir, fullSource))
+        {
+            throw new InvalidOperationException($"{fullSource} 不在 {savesDir} 内，已拒绝打包。");
+        }
+
+        if (!Directory.Exists(fullSource))
+        {
+            throw new DirectoryNotFoundException($"找不到存档文件夹：{fullSource}");
+        }
+
+        var fullTarget = Path.GetFullPath(destinationZipPath);
+        if (IsInside(fullSource, fullTarget))
+        {
+            throw new InvalidOperationException("不能将压缩包保存到存档文件夹自身内部。");
+        }
+
+        var targetDir = Path.GetDirectoryName(fullTarget);
+        if (!string.IsNullOrEmpty(targetDir))
+        {
+            Directory.CreateDirectory(targetDir);
+        }
+
+        var rootFolderName = Path.GetFileName(fullSource.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrEmpty(rootFolderName))
+        {
+            rootFolderName = "world";
+        }
+
+        var tempPath = $"{fullTarget}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            var packedCount = await Task.Run(() =>
+            {
+                var files = Directory.EnumerateFiles(fullSource, "*", SearchOption.AllDirectories).ToList();
+                var emptyDirs = Directory.EnumerateDirectories(fullSource, "*", SearchOption.AllDirectories)
+                    .Where(d => !Directory.EnumerateFileSystemEntries(d).Any())
+                    .ToList();
+
+                var total = files.Count;
+                var completed = 0;
+
+                using (var archiveStream = File.Create(tempPath))
+                using (var zip = new ZipArchive(archiveStream, ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    foreach (var emptyDir in emptyDirs)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var relDir = Path.GetRelativePath(fullSource, emptyDir).Replace('\\', '/').TrimEnd('/');
+                        if (!string.IsNullOrEmpty(relDir))
+                        {
+                            zip.CreateEntry($"{rootFolderName}/{relDir}/");
+                        }
+                    }
+
+                    foreach (var file in files)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var relPath = Path.GetRelativePath(fullSource, file).Replace('\\', '/');
+                        var entryName = $"{rootFolderName}/{relPath}";
+
+                        try
+                        {
+                            using var source = new FileStream(
+                                file,
+                                FileMode.Open,
+                                FileAccess.Read,
+                                FileShare.ReadWrite | FileShare.Delete);
+                            // 区块文件本身已压缩，Fastest 可大幅提升打包速度且体积相近
+                            var entry = zip.CreateEntry(entryName, CompressionLevel.Fastest);
+                            entry.LastWriteTime = File.GetLastWriteTime(file);
+                            using var destination = entry.Open();
+                            source.CopyTo(destination);
+                            completed++;
+                        }
+                        catch (IOException) when (Path.GetFileName(file).Equals("session.lock", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // 游戏正在运行存档时 session.lock 会被独占锁定，跳过它（MC 启动时会自动重建）
+                        }
+                        catch (IOException ex)
+                        {
+                            throw new IOException($"无法读取存档文件「{relPath}」（可能正在被游戏占用），请先退出该存档或关闭游戏后再打包。", ex);
+                        }
+
+                        progress?.Report((completed, total));
+                    }
+                }
+
+                return completed;
+            }, ct).ConfigureAwait(false);
+
+            File.Move(tempPath, fullTarget, overwrite: true);
+            return packedCount;
+        }
+        catch
+        {
+            TryCleanupStaging(tempPath);
+            throw;
+        }
+    }
+
+    public string? TryResolveSaveZipFolderName(string zipPath) =>
+        TryInspectSaveZip(zipPath, out _, out var folderName, out _) ? folderName : null;
+
+    private async Task ImportSaveZipAsync(
+        string gameDirectory,
+        string zipPath,
+        bool overwrite,
+        CancellationToken ct)
+    {
+        if (!TryInspectSaveZip(zipPath, out var sourcePrefix, out var folderName, out var zipError))
+        {
+            throw new InvalidOperationException(zipError);
+        }
+
+        var savesDir = GetContentDirectory(ContentKind.Saves, gameDirectory);
+        Directory.CreateDirectory(savesDir);
+
+        var targetDir = Path.Combine(savesDir, folderName);
+        if (!IsInside(savesDir, targetDir))
+        {
+            throw new InvalidOperationException($"目标路径超出存档目录：{folderName}");
+        }
+
+        var fullTarget = Path.GetFullPath(targetDir);
+        if (Directory.Exists(fullTarget) || File.Exists(fullTarget))
+        {
+            if (!overwrite)
+            {
+                throw new IOException($"已存在同名存档：{folderName}");
+            }
+        }
+
+        var staging = Path.Combine(savesDir, $".{folderName}.{Guid.NewGuid():N}.importing");
+        try
+        {
+            await Task.Run(() =>
+            {
+                Directory.CreateDirectory(staging);
+                var stagingRoot = Path.GetFullPath(staging).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                var totalBytes = 0L;
+                var entryCount = 0;
+
+                using var zip = ZipFile.OpenRead(zipPath);
+                foreach (var entry in zip.Entries)
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    var normalized = entry.FullName.Replace('\\', '/');
+                    if (normalized.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrEmpty(sourcePrefix))
+                    {
+                        if (!normalized.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        normalized = normalized[sourcePrefix.Length..];
+                    }
+
+                    normalized = normalized.TrimStart('/');
+                    if (string.IsNullOrEmpty(normalized))
+                    {
+                        continue;
+                    }
+
+                    if (++entryCount > 200_000)
+                    {
+                        throw new InvalidDataException("存档压缩包文件数量超出安全上限。");
+                    }
+
+                    var relativeOs = normalized.Replace('/', Path.DirectorySeparatorChar);
+                    var destination = Path.GetFullPath(Path.Combine(staging, relativeOs));
+                    if (!destination.StartsWith(stagingRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException($"压缩包包含非法路径：{entry.FullName}");
+                    }
+
+                    if (normalized.EndsWith('/'))
+                    {
+                        Directory.CreateDirectory(destination);
+                        continue;
+                    }
+
+                    var parent = Path.GetDirectoryName(destination);
+                    if (!string.IsNullOrEmpty(parent))
+                    {
+                        Directory.CreateDirectory(parent);
+                    }
+
+                    using var input = entry.Open();
+                    using var output = File.Create(destination);
+                    var buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        totalBytes += read;
+                        if (totalBytes > 10L * 1024 * 1024 * 1024)
+                        {
+                            throw new InvalidDataException("存档压缩包解压后体积超出安全上限（10 GB）。");
+                        }
+
+                        output.Write(buffer, 0, read);
+                    }
+                }
+            }, ct).ConfigureAwait(false);
+
+            if (Directory.Exists(fullTarget))
+            {
+                Directory.Delete(fullTarget, recursive: true);
+            }
+            else if (File.Exists(fullTarget))
+            {
+                File.Delete(fullTarget);
+            }
+
+            Directory.Move(staging, fullTarget);
+        }
+        catch
+        {
+            TryCleanupStaging(staging);
+            throw;
+        }
+    }
+
+    private static bool TryInspectSaveZip(
+        string zipPath,
+        out string sourcePrefix,
+        out string folderName,
+        out string error)
+    {
+        sourcePrefix = "";
+        folderName = "";
+        error = "";
+
+        if (!File.Exists(zipPath))
+        {
+            error = "找不到该压缩包文件。";
+            return false;
+        }
+
+        try
+        {
+            using var zip = ZipFile.OpenRead(zipPath);
+            string? bestPrefix = null;
+            var bestDepth = int.MaxValue;
+
+            foreach (var entry in zip.Entries)
+            {
+                var normalized = entry.FullName.Replace('\\', '/').TrimStart('/');
+                if (normalized.EndsWith('/') || normalized.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var isRootLevelDat = normalized.Equals("level.dat", StringComparison.OrdinalIgnoreCase);
+                var isNestedLevelDat = normalized.EndsWith("/level.dat", StringComparison.OrdinalIgnoreCase);
+                if (!isRootLevelDat && !isNestedLevelDat)
+                {
+                    continue;
+                }
+
+                var prefix = isRootLevelDat ? "" : normalized[..^"level.dat".Length];
+                var depth = prefix.Count(c => c == '/');
+                if (depth < bestDepth)
+                {
+                    bestDepth = depth;
+                    bestPrefix = prefix;
+                }
+            }
+
+            if (bestPrefix is null)
+            {
+                error = $"“{Path.GetFileName(zipPath)}”里没有找到 level.dat，不是有效的 Minecraft 存档。";
+                return false;
+            }
+
+            sourcePrefix = bestPrefix;
+            var candidateName = string.IsNullOrEmpty(bestPrefix)
+                ? Path.GetFileNameWithoutExtension(zipPath)
+                : bestPrefix.TrimEnd('/').Split('/').LastOrDefault();
+
+            var invalid = Path.GetInvalidFileNameChars();
+            var sanitized = new string((candidateName ?? "")
+                .Select(c => Array.IndexOf(invalid, c) >= 0 ? '_' : c)
+                .ToArray()).Trim();
+
+            if (string.IsNullOrWhiteSpace(sanitized) || sanitized is "." or "..")
+            {
+                sanitized = "ImportedWorld";
+            }
+
+            folderName = sanitized;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            error = $"无法读取压缩包“{Path.GetFileName(zipPath)}”：{ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>生成打包存档时的建议 ZIP 文件名（清理非法字符并附带时间戳）。</summary>
+    public static string BuildSaveArchiveFileName(string? displayName, string folderName)
+    {
+        var baseName = string.IsNullOrWhiteSpace(displayName) ? folderName : displayName.Trim();
+        var invalid = Path.GetInvalidFileNameChars();
+        var sanitized = new string(baseName.Select(c => Array.IndexOf(invalid, c) >= 0 ? '_' : c).ToArray()).Trim();
+        if (string.IsNullOrWhiteSpace(sanitized))
+        {
+            sanitized = "world";
+        }
+
+        return $"{sanitized}-{DateTimeOffset.Now:yyyyMMdd-HHmmss}.zip";
     }
 
     public void OpenDirectory(string directoryPath, bool createIfMissing = true)

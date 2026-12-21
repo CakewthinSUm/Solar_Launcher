@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Solar.Core;
+using Solar.Core.Content;
 using Solar.Core.Java;
 using Solar.Core.Launch;
 using Solar.Core.Modpacks;
@@ -42,6 +43,10 @@ public sealed class ServiceRegistrationTests : IDisposable
         Assert.NotNull(provider.GetRequiredService<IModpackService>());
         Assert.NotNull(provider.GetRequiredService<IJavaDetector>());
         Assert.NotNull(provider.GetRequiredService<IJavaDownloadService>());
+        Assert.NotNull(provider.GetRequiredService<IContentManager>());
+        Assert.NotNull(provider.GetRequiredService<IContentMetadataReader>());
+        Assert.NotNull(provider.GetRequiredService<IContentOnlineLookupService>());
+        Assert.NotNull(provider.GetRequiredService<IContentUpdateService>());
         Assert.NotNull(provider.GetRequiredService<IUpdateService>());
     }
 

@@ -75,6 +75,36 @@ public sealed class ModHttp
             (candidate, token) => GetJsonFromAsync<T>(candidate, options, token),
             ct);
 
+    /// <summary>POST JSON 并读回 JSON，与 <see cref="GetJsonAsync{T}"/> 共享换源与对冲逻辑。</summary>
+    public Task<T> PostJsonAsync<T>(
+        Uri official,
+        object body,
+        JsonSerializerOptions options,
+        CancellationToken ct) where T : class =>
+        ExecuteWithHedgingAsync(
+            official,
+            _endpoints.Candidates(official),
+            async (candidate, token) =>
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                cts.CancelAfter(_perAttemptTimeout);
+
+                using var request = new HttpRequestMessage(HttpMethod.Post, candidate)
+                {
+                    Content = JsonContent.Create(body, options: options),
+                };
+
+                using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+
+                var result = await response.Content
+                    .ReadFromJsonAsync<T>(options, cts.Token)
+                    .ConfigureAwait(false);
+
+                return result ?? throw new InvalidOperationException("响应内容为空。");
+            },
+            ct);
+
     /// <summary>
     /// 带 CurseForge API Key 的请求。Key 只加在官方地址上——镜像自己持有 Key，
     /// 把用户的 Key 发给第三方镜像既没必要也不安全。

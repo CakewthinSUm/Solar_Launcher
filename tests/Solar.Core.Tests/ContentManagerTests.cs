@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Solar.Core.Content;
 using Solar.Core.Versions;
 using Solar.Core.Paths;
@@ -308,6 +309,113 @@ public sealed class ContentManagerTests : IDisposable
         Assert.True(_content.CanImport(ContentKind.Mods, validDisabledMod, out _));
         Assert.False(_content.CanImport(ContentKind.Mods, invalidDisabledTxt, out _));
         Assert.False(_content.CanImport(ContentKind.ResourcePacks, wrongKindDisabledMod, out _));
+    }
+
+    [Fact]
+    public async Task ExportSaveZipCreatesShareableArchiveWithRootFolder()
+    {
+        var instanceDir = Path.Combine(_paths.DefaultMinecraft, "versions", "1.21.4");
+        var savesDir = _content.GetContentDirectory(ContentKind.Saves, instanceDir);
+        var worldDir = Path.Combine(savesDir, "MyWorld");
+        WriteFile(Path.Combine(worldDir, "level.dat"), "level-data");
+        WriteFile(Path.Combine(worldDir, "region", "r.0.0.mca"), "region-data");
+        Directory.CreateDirectory(Path.Combine(worldDir, "empty-folder"));
+
+        var savePack = Assert.Single(_content.List(ContentKind.Saves, instanceDir));
+        var zipPath = Path.Combine(_root, "exports", "backup.zip");
+
+        var count = await _content.ExportSaveZipAsync(instanceDir, savePack, zipPath);
+
+        Assert.Equal(2, count);
+        Assert.True(File.Exists(zipPath));
+
+        using var zip = ZipFile.OpenRead(zipPath);
+        var names = zip.Entries.Select(e => e.FullName).ToList();
+        Assert.Contains("MyWorld/level.dat", names);
+        Assert.Contains("MyWorld/region/r.0.0.mca", names);
+        Assert.Contains("MyWorld/empty-folder/", names);
+
+        // 拒绝打包到存档文件夹自身内部
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _content.ExportSaveZipAsync(instanceDir, savePack, Path.Combine(worldDir, "inside.zip")));
+
+        // 文件名清洗
+        var suggested = ContentManager.BuildSaveArchiveFileName("我的:世界/测试?", "MyWorld");
+        Assert.EndsWith(".zip", suggested);
+        Assert.DoesNotContain(':', suggested);
+        Assert.DoesNotContain('/', suggested);
+        Assert.DoesNotContain('?', suggested);
+    }
+
+    [Fact]
+    public async Task ImportSaveZipSupportsWrappedFlatAndRejectsInvalidArchives()
+    {
+        var instanceDir = Path.Combine(_paths.DefaultMinecraft, "versions", "1.21.4");
+        var savesDir = _content.GetContentDirectory(ContentKind.Saves, instanceDir);
+
+        // 1. 标准带根目录存档 ZIP（与 ExportSaveZipAsync 产出格式一致）
+        var wrappedZip = Path.Combine(_root, "wrapped.zip");
+        using (var zip = ZipFile.Open(wrappedZip, ZipArchiveMode.Create))
+        {
+            WriteZipEntry(zip, "MyExportedWorld/level.dat", "dat-wrapped");
+            WriteZipEntry(zip, "MyExportedWorld/region/r.0.0.mca", "mca-data");
+            WriteZipEntry(zip, "__MACOSX/._MyExportedWorld", "junk");
+        }
+
+        Assert.True(_content.CanImport(ContentKind.Saves, wrappedZip, out _));
+        Assert.Equal("MyExportedWorld", _content.TryResolveSaveZipFolderName(wrappedZip));
+
+        await _content.ImportAsync(ContentKind.Saves, instanceDir, wrappedZip, overwrite: false);
+        Assert.Equal("dat-wrapped", ReadFile(Path.Combine(savesDir, "MyExportedWorld", "level.dat")));
+        Assert.Equal("mca-data", ReadFile(Path.Combine(savesDir, "MyExportedWorld", "region", "r.0.0.mca")));
+        Assert.False(Directory.Exists(Path.Combine(savesDir, "MyExportedWorld", "__MACOSX")));
+
+        // 同名且未开启覆盖时抛 IOException
+        await Assert.ThrowsAsync<IOException>(
+            () => _content.ImportAsync(ContentKind.Saves, instanceDir, wrappedZip, overwrite: false));
+
+        // 2. 扁平结构 ZIP（level.dat 直接位于根目录）
+        var flatZip = Path.Combine(_root, "FlatWorld.zip");
+        using (var zip = ZipFile.Open(flatZip, ZipArchiveMode.Create))
+        {
+            WriteZipEntry(zip, "level.dat", "dat-flat");
+        }
+
+        Assert.True(_content.CanImport(ContentKind.Saves, flatZip, out _));
+        Assert.Equal("FlatWorld", _content.TryResolveSaveZipFolderName(flatZip));
+        await _content.ImportAsync(ContentKind.Saves, instanceDir, flatZip, overwrite: false);
+        Assert.Equal("dat-flat", ReadFile(Path.Combine(savesDir, "FlatWorld", "level.dat")));
+
+        // 3. 缺少 level.dat 的普通 ZIP 被拒绝
+        var badZip = Path.Combine(_root, "not-a-world.zip");
+        using (var zip = ZipFile.Open(badZip, ZipArchiveMode.Create))
+        {
+            WriteZipEntry(zip, "readme.txt", "hi");
+        }
+
+        Assert.False(_content.CanImport(ContentKind.Saves, badZip, out var badError));
+        Assert.Contains("level.dat", badError);
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _content.ImportAsync(ContentKind.Saves, instanceDir, badZip, overwrite: false));
+
+        // 4. Zip-Slip 路径穿越防御
+        var slipZip = Path.Combine(_root, "slip.zip");
+        using (var zip = ZipFile.Open(slipZip, ZipArchiveMode.Create))
+        {
+            WriteZipEntry(zip, "SafeWorld/level.dat", "dat");
+            WriteZipEntry(zip, "SafeWorld/../../escaped.txt", "evil");
+        }
+
+        await Assert.ThrowsAsync<InvalidDataException>(
+            () => _content.ImportAsync(ContentKind.Saves, instanceDir, slipZip, overwrite: true));
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(savesDir)!, "escaped.txt")));
+    }
+
+    private static void WriteZipEntry(ZipArchive zip, string entryName, string content)
+    {
+        var entry = zip.CreateEntry(entryName);
+        using var writer = new StreamWriter(entry.Open());
+        writer.Write(content);
     }
 
     private static void WriteFile(string path, string content)

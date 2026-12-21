@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Solar.Core.Content;
 using Solar.Core.Versions;
 
 namespace Solar.Core.Mods;
@@ -139,6 +140,45 @@ public sealed class ModCatalogService(
         ModProjectType type = ModProjectType.Mod,
         CancellationToken ct = default) =>
         Catalog(source).GetCategoriesAsync(type, ct);
+
+    public async Task<IReadOnlyDictionary<string, ContentOnlineMatch>> LookupBySha1Async(
+        IReadOnlyCollection<string> sha1Hashes,
+        CancellationToken ct = default)
+    {
+        if (sha1Hashes.Count == 0)
+        {
+            return new Dictionary<string, ContentOnlineMatch>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var result = new Dictionary<string, ContentOnlineMatch>(StringComparer.OrdinalIgnoreCase);
+        Exception? lastError = null;
+        var anySucceeded = false;
+
+        foreach (var catalog in _catalogs.Where(c => c.Source == ModSource.Modrinth))
+        {
+            try
+            {
+                var found = await catalog.LookupBySha1Async(sha1Hashes, ct).ConfigureAwait(false);
+                anySucceeded = true;
+                foreach (var (hash, match) in found)
+                {
+                    result[hash] = match;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                lastError = ex;
+                logger.LogDebug(ex, "{Source} 哈希反查失败", catalog.Source);
+            }
+        }
+
+        if (!anySucceeded && lastError is not null)
+        {
+            throw lastError;
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// 展开安装清单。

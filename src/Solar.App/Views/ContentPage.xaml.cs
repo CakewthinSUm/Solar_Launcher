@@ -1,9 +1,13 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using Solar.App.ViewModels;
 using Solar.Core.Content;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace Solar.App.Views;
 
@@ -26,6 +30,13 @@ public sealed partial class ContentPage : PageBase
 
     public new ContentViewModel ViewModel { get; }
 
+    /// <summary>安全转换在线图标 URL；空值或非法地址返回 null，避免 x:Bind 调用 ConvertValue 崩溃。</summary>
+    public static ImageSource? ToOnlineImageSource(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? new BitmapImage(uri)
+            : null;
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
@@ -43,6 +54,12 @@ public sealed partial class ContentPage : PageBase
         {
             StatusFilterBar.SelectedItem = StatusFilterBar.Items[0];
         }
+    }
+
+    protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
+    {
+        base.OnNavigatingFrom(e);
+        ViewModel.CancelBackgroundWork();
     }
 
     private void SectionBar_SectionSelected(object? sender, string key)
@@ -86,7 +103,14 @@ public sealed partial class ContentPage : PageBase
             {
                 CommitButtonText = "导入",
             };
-            picker.FileTypeFilter.Add("*");
+            if (ViewModel.Section.Kind == ContentKind.Saves)
+            {
+                picker.FileTypeFilter.Add(".zip");
+            }
+            else
+            {
+                picker.FileTypeFilter.Add("*");
+            }
 
             var files = await picker.PickMultipleFilesAsync();
             var paths = files?
@@ -142,6 +166,7 @@ public sealed partial class ContentPage : PageBase
         {
             "Enabled" => ContentStatusFilter.Enabled,
             "Disabled" => ContentStatusFilter.Disabled,
+            "Updatable" => ContentStatusFilter.Updatable,
             _ => ContentStatusFilter.All,
         };
     }
@@ -156,6 +181,83 @@ public sealed partial class ContentPage : PageBase
 
     private void ClearSelection_Click(object sender, RoutedEventArgs e) =>
         ContentListView.SelectedItems.Clear();
+
+    private void Page_DragOver(object sender, DragEventArgs e)
+    {
+        if (!ViewModel.HasActiveVersion || !e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = ViewModel.DropOverlayTitle;
+        e.DragUIOverride.IsCaptionVisible = true;
+        e.DragUIOverride.IsGlyphVisible = true;
+        DropOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void Page_DragLeave(object sender, DragEventArgs e) =>
+        DropOverlay.Visibility = Visibility.Collapsed;
+
+    private async void Page_Drop(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+        if (!ViewModel.HasActiveVersion || !e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var paths = items
+                .Select(i => i.Path)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToArray();
+
+            if (paths.Length > 0)
+            {
+                await ViewModel.ImportAsync(paths);
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = "无法导入拖入的文件：" + ex.Message;
+        }
+    }
+
+    private void Details_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ContentListItemViewModel item })
+        {
+            OpenDetail(item);
+        }
+    }
+
+    private void ItemRow_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (IsInsideButton(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
+        if (sender is FrameworkElement { DataContext: ContentListItemViewModel item })
+        {
+            OpenDetail(item);
+        }
+    }
+
+    private void OpenDetail(ContentListItemViewModel item) =>
+        Frame.Navigate(typeof(ContentDetailPage), ViewModel.BuildDetailRequest(item));
+
+    private void UpdateItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ContentListItemViewModel item })
+        {
+            ViewModel.UpdateItemCommand.Execute(item);
+        }
+    }
 
     private void TogglePackEnabled_Click(object sender, RoutedEventArgs e)
     {
@@ -173,11 +275,54 @@ public sealed partial class ContentPage : PageBase
         }
     }
 
+    private void CopyFileName_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ContentListItemViewModel item })
+        {
+            return;
+        }
+
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(item.Pack.Name);
+            Clipboard.SetContent(package);
+            ViewModel.StatusMessage = $"已复制：{item.Pack.Name}";
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = "复制失败：" + ex.Message;
+        }
+    }
+
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: ContentListItemViewModel item })
         {
             ViewModel.DeleteCommand.Execute(item);
         }
+    }
+
+    private void OnlineIcon_ImageFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ContentListItemViewModel item })
+        {
+            item.MarkOnlineIconFailed();
+        }
+    }
+
+    private static bool IsInsideButton(DependencyObject? element)
+    {
+        while (element is not null)
+        {
+            if (element is Button or CheckBox)
+            {
+                return true;
+            }
+
+            element = VisualTreeHelper.GetParent(element);
+        }
+
+        return false;
     }
 }

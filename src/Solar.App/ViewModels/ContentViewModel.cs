@@ -2,19 +2,22 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
+using Solar.App.Formatting;
 using Solar.App.Services;
 using Solar.Core.Content;
+using Solar.Core.Mods;
 using Solar.Core.Paths;
 using Solar.Core.Versions;
 
 namespace Solar.App.ViewModels;
 
-/// <summary>内容管理页按启用状态筛选的选项。</summary>
+/// <summary>内容管理页筛选选项。</summary>
 public enum ContentStatusFilter
 {
     All,
     Enabled,
     Disabled,
+    Updatable,
 }
 
 /// <summary>「管理」下四个外部资源分区的展示信息与导航键。</summary>
@@ -22,25 +25,166 @@ public sealed record ContentSectionInfo(ContentKind Kind, string Key, string Tit
 {
     public static IReadOnlyList<ContentSectionInfo> All { get; } =
     [
-        new(ContentKind.Mods, "mods", "Mods", "管理当前版本游戏目录里的 .jar 模组，支持启用/禁用、导入与定位"),
+        new(ContentKind.Mods, "mods", "Mods", "管理当前版本游戏目录里的模组，支持本地名称识别、详情搜索与按版本/加载器匹配更新"),
         new(ContentKind.ResourcePacks, "resourcepacks", "资源包", "管理当前版本游戏目录里的资源包（zip 或解压后的文件夹）"),
         new(ContentKind.ShaderPacks, "shaderpacks", "光影", "管理当前版本游戏目录里的光影包（需要配合 Iris / OptiFine）"),
-        new(ContentKind.Saves, "saves", "存档", "查看、导入或管理当前版本游戏目录里的世界存档"),
+        new(ContentKind.Saves, "saves", "存档", "查看、导入（支持文件夹或 ZIP 压缩包直接拖入）或管理当前版本游戏目录里的世界存档"),
     ];
 
     public static ContentSectionInfo FromKey(string? key) =>
         All.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase)) ?? All[0];
 }
 
-public sealed partial class ContentListItemViewModel(ContentPack pack, bool canToggle) : ObservableObject
+public sealed partial class ContentListItemViewModel(
+    ContentKind kind,
+    ContentPack pack,
+    bool canToggle,
+    ContentMetadata? metadata = null,
+    ContentOnlineMatch? onlineMatch = null) : ObservableObject
 {
     private readonly bool _canToggle = canToggle;
+    private bool _onlineIconFailed;
+    private bool _isUpdating;
+
+    public ContentKind Kind { get; } = kind;
 
     public ContentPack Pack { get; private set; } = pack;
 
-    public string DisplayName => Pack.DisplayName;
+    public ContentMetadata Metadata { get; private set; } = metadata ?? ContentMetadata.Empty;
 
-    public string MetaText => Pack.MetaText;
+    public ContentOnlineMatch? OnlineMatch { get; private set; } = onlineMatch;
+
+    public ContentUpdateCheckResult? UpdateCheck { get; private set; }
+
+    /// <summary>
+    /// 列表主标题：优先显示资源自身的真实名称。
+    /// Mod 优先使用本地清单名称；资源包 / 光影本地通常没有独立标题字段，因此优先使用在线匹配标题；
+    /// 存档优先显示 <c>level.dat</c> 中的 <c>LevelName</c>；均缺失时再退回清理扩展名后的名称。
+    /// 完整文件名始终在详情页里显示。
+    /// </summary>
+    public string DisplayName => Kind switch
+    {
+        ContentKind.Saves =>
+            FirstNonEmpty(Metadata.Name, Pack.Name) ?? Pack.Name,
+        ContentKind.ResourcePacks or ContentKind.ShaderPacks =>
+            FirstNonEmpty(OnlineMatch?.Project.Title, Metadata.Name, ContentMetadata.CleanFileNameTitle(Pack.Name, Pack.IsDirectory))
+            ?? Pack.DisplayName,
+        _ =>
+            FirstNonEmpty(Metadata.Name, OnlineMatch?.Project.Title, ContentMetadata.CleanFileNameTitle(Pack.Name, Pack.IsDirectory))
+            ?? Pack.DisplayName,
+    };
+
+    public string VersionText
+    {
+        get
+        {
+            if (Kind == ContentKind.Saves)
+            {
+                return "";
+            }
+
+            return FormatVersion(FirstNonEmpty(Metadata.Version, OnlineMatch?.VersionNumber));
+        }
+    }
+
+    public bool HasVersion => !string.IsNullOrWhiteSpace(VersionText);
+
+    public bool HasUpdate => UpdateCheck is { Status: ContentUpdateStatus.UpdateAvailable, Candidate: not null };
+
+    public ModVersion? UpdateCandidate => UpdateCheck?.Candidate;
+
+    public string UpdateBadgeText =>
+        UpdateCandidate is { } candidate
+            ? $"可更新 → {FormatVersion(FirstNonEmpty(candidate.VersionNumber, candidate.Name))}"
+            : "";
+
+    public bool IsUpdating
+    {
+        get => _isUpdating;
+        set
+        {
+            if (SetProperty(ref _isUpdating, value))
+            {
+                OnPropertyChanged(nameof(CanUpdateItem));
+            }
+        }
+    }
+
+    public bool CanUpdateItem => HasUpdate && !IsUpdating;
+
+    public string Description
+    {
+        get
+        {
+            var raw = FirstNonEmpty(Metadata.Description, OnlineMatch?.Project.Summary);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return "";
+            }
+
+            return raw.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Trim();
+        }
+    }
+
+    public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
+
+    public string MetaLine
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (Kind == ContentKind.Saves)
+            {
+                if (!string.IsNullOrWhiteSpace(Metadata.FormatInfo))
+                {
+                    parts.Add(Metadata.FormatInfo);
+                }
+
+                if (!string.IsNullOrWhiteSpace(Metadata.GameInfo))
+                {
+                    parts.Add(Metadata.GameInfo);
+                }
+
+                if (Metadata.DatapackCount is > 0 and var count)
+                {
+                    parts.Add($"{count} 个数据包");
+                }
+
+                var time = Metadata.LastPlayedAt ?? (Pack.ModifiedAt > DateTimeOffset.MinValue ? Pack.ModifiedAt : null);
+                if (time is { } t)
+                {
+                    parts.Add(t.LocalDateTime.ToString("yyyy-MM-dd HH:mm"));
+                }
+
+                return string.Join(" · ", parts);
+            }
+
+            if (Kind == ContentKind.Mods && !string.IsNullOrWhiteSpace(Metadata.Loader))
+            {
+                parts.Add(Metadata.Loader);
+            }
+            else if (!string.IsNullOrWhiteSpace(Metadata.FormatInfo))
+            {
+                parts.Add(Metadata.FormatInfo);
+            }
+
+            var authorText = FirstNonEmpty(
+                Metadata.Authors.Count > 0 ? string.Join(", ", Metadata.Authors.Take(2)) : null,
+                OnlineMatch?.Project.Author);
+            if (!string.IsNullOrWhiteSpace(authorText))
+            {
+                parts.Add(authorText);
+            }
+
+            parts.Add(Pack.SizeText);
+            if (Pack.ModifiedAt > DateTimeOffset.MinValue)
+            {
+                parts.Add(Pack.ModifiedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm"));
+            }
+
+            return string.Join(" · ", parts);
+        }
+    }
 
     public bool IsEnabled => Pack.IsEnabled;
 
@@ -52,48 +196,195 @@ public sealed partial class ContentListItemViewModel(ContentPack pack, bool canT
 
     public double RowOpacity => Pack.IsDisabled ? 0.55 : 1.0;
 
+    public bool HasLocalIcon => Metadata.HasIcon;
+
+    public string? IconPath => Metadata.IconPath;
+
+    public bool HasOnlineIcon => !HasLocalIcon && !_onlineIconFailed && !string.IsNullOrWhiteSpace(OnlineMatch?.Project.IconUrl);
+
+    public string? OnlineIconUrl => OnlineMatch?.Project.IconUrl;
+
+    public bool ShowFallbackIcon => !HasLocalIcon && !HasOnlineIcon;
+
+    public bool ShowSaveGlyph => ShowFallbackIcon && Kind == ContentKind.Saves;
+
+    public bool ShowInitial => ShowFallbackIcon && Kind != ContentKind.Saves;
+
+    public string Initial => ContentMetadata.PickInitial(DisplayName);
+
+    public bool IsMatchedOnline => OnlineMatch is not null;
+
     public void Update(ContentPack updated)
     {
         Pack = updated;
+        NotifyAll();
+    }
+
+    public void SetMetadata(ContentMetadata metadata)
+    {
+        Metadata = metadata;
+        NotifyAll();
+    }
+
+    public void SetSha1(string sha1)
+    {
+        if (string.IsNullOrWhiteSpace(sha1) || string.Equals(Metadata.Sha1, sha1, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        Metadata = Metadata with { Sha1 = sha1 };
+    }
+
+    public void SetOnlineMatch(ContentOnlineMatch? match)
+    {
+        OnlineMatch = match;
+        _onlineIconFailed = false;
+        NotifyAll();
+    }
+
+    public void SetUpdateCheck(ContentUpdateCheckResult? result)
+    {
+        UpdateCheck = result;
+        OnPropertyChanged(nameof(HasUpdate));
+        OnPropertyChanged(nameof(UpdateCandidate));
+        OnPropertyChanged(nameof(UpdateBadgeText));
+        OnPropertyChanged(nameof(CanUpdateItem));
+    }
+
+    public void ApplyUpdated(ContentUpdateApplyResult result)
+    {
+        Pack = result.Pack;
+        Metadata = result.Metadata;
+        OnlineMatch = result.OnlineMatch;
+        _onlineIconFailed = false;
+        UpdateCheck = new ContentUpdateCheckResult(ContentUpdateStatus.UpToDate);
+        NotifyAll();
+    }
+
+    public void MarkOnlineIconFailed()
+    {
+        if (_onlineIconFailed)
+        {
+            return;
+        }
+
+        _onlineIconFailed = true;
+        OnPropertyChanged(nameof(HasOnlineIcon));
+        OnPropertyChanged(nameof(ShowFallbackIcon));
+        OnPropertyChanged(nameof(ShowSaveGlyph));
+        OnPropertyChanged(nameof(ShowInitial));
+    }
+
+    public bool MatchesQuery(string query) =>
+        DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || Pack.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || Pack.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || (Metadata.Name?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (Metadata.ModId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (Metadata.Description?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+        || Metadata.Authors.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase))
+        || (OnlineMatch?.Project.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (OnlineMatch?.Project.Slug?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false);
+
+    private void NotifyAll()
+    {
         OnPropertyChanged(nameof(DisplayName));
-        OnPropertyChanged(nameof(MetaText));
+        OnPropertyChanged(nameof(VersionText));
+        OnPropertyChanged(nameof(HasVersion));
+        OnPropertyChanged(nameof(HasUpdate));
+        OnPropertyChanged(nameof(UpdateCandidate));
+        OnPropertyChanged(nameof(UpdateBadgeText));
+        OnPropertyChanged(nameof(CanUpdateItem));
+        OnPropertyChanged(nameof(Description));
+        OnPropertyChanged(nameof(HasDescription));
+        OnPropertyChanged(nameof(MetaLine));
         OnPropertyChanged(nameof(IsEnabled));
         OnPropertyChanged(nameof(IsDisabled));
         OnPropertyChanged(nameof(CanToggle));
         OnPropertyChanged(nameof(ToggleButtonText));
         OnPropertyChanged(nameof(RowOpacity));
+        OnPropertyChanged(nameof(HasLocalIcon));
+        OnPropertyChanged(nameof(IconPath));
+        OnPropertyChanged(nameof(HasOnlineIcon));
+        OnPropertyChanged(nameof(OnlineIconUrl));
+        OnPropertyChanged(nameof(ShowFallbackIcon));
+        OnPropertyChanged(nameof(ShowSaveGlyph));
+        OnPropertyChanged(nameof(ShowInitial));
+        OnPropertyChanged(nameof(Initial));
+        OnPropertyChanged(nameof(IsMatchedOnline));
+    }
+
+    private static string FormatVersion(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "";
+        }
+
+        var trimmed = raw.Trim();
+        return trimmed.StartsWith('v') || trimmed.StartsWith('V') || trimmed.StartsWith("mc", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : $"v{trimmed}";
+    }
+
+    private static string? FirstNonEmpty(params string?[] candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate.Trim();
+            }
+        }
+
+        return null;
     }
 }
 
 /// <summary>
 /// 外部资源管理页视图模型：
 /// 与「版本」平级，读写当前「已激活版本」实际游戏目录下的 mods / resourcepacks / shaderpacks / saves。
-/// 顶部支持直接切换激活版本，与主页及版本列表同步。
+/// 顶部支持直接切换激活版本，与主页及版本列表同步；列表先读取本地元数据展示真实名称与图标，
+/// 再在后台静默通过 Modrinth SHA-1 补全信息，并支持严格匹配当前 MC 版本与 ModLoader 的更新检查与一键更新。
 /// </summary>
 public sealed partial class ContentViewModel : ViewModelBase
 {
     private readonly IContentManager _content;
+    private readonly IContentMetadataReader _metadataReader;
+    private readonly IContentOnlineLookupService _onlineLookup;
+    private readonly IContentUpdateService _updates;
     private readonly IVersionRepository _versions;
     private readonly IMinecraftFolderService _folders;
     private readonly MinecraftPaths _paths;
     private readonly IDialogService _dialogs;
     private readonly ILogger<ContentViewModel> _logger;
 
-    private readonly List<ContentPack> _allPacks = [];
+    private readonly List<ContentListItemViewModel> _allItems = [];
     private readonly List<ContentListItemViewModel> _selectedItems = [];
+    private CancellationTokenSource? _enrichCts;
+    private int _loadGeneration;
     private int _totalCount;
     private int _enabledCount;
     private int _toggleableEnabledCount;
     private int _disabledCount;
+    private int _updatableCount;
+    private bool _hasCheckedUpdates;
     private bool _suppressVersionChange;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SectionTitle))]
     [NotifyPropertyChangedFor(nameof(SectionDescription))]
+    [NotifyPropertyChangedFor(nameof(SearchPlaceholder))]
     [NotifyPropertyChangedFor(nameof(ContentDirectory))]
     [NotifyPropertyChangedFor(nameof(CanImportFiles))]
+    [NotifyPropertyChangedFor(nameof(ImportFilesButtonText))]
+    [NotifyPropertyChangedFor(nameof(DropOverlayTitle))]
+    [NotifyPropertyChangedFor(nameof(DropOverlayHint))]
     [NotifyPropertyChangedFor(nameof(CanImportFolder))]
     [NotifyPropertyChangedFor(nameof(CanToggleEnabled))]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdates))]
+    [NotifyPropertyChangedFor(nameof(CheckUpdatesTooltip))]
     [NotifyPropertyChangedFor(nameof(CanEnableAll))]
     [NotifyPropertyChangedFor(nameof(CanDisableAll))]
     [NotifyPropertyChangedFor(nameof(CanEnableSelected))]
@@ -107,7 +398,12 @@ public sealed partial class ContentViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(ShowSharedContentNotice))]
     [NotifyPropertyChangedFor(nameof(ContentDirectory))]
     [NotifyPropertyChangedFor(nameof(CanImportFiles))]
+    [NotifyPropertyChangedFor(nameof(ImportFilesButtonText))]
+    [NotifyPropertyChangedFor(nameof(DropOverlayTitle))]
+    [NotifyPropertyChangedFor(nameof(DropOverlayHint))]
     [NotifyPropertyChangedFor(nameof(CanImportFolder))]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdates))]
+    [NotifyPropertyChangedFor(nameof(CheckUpdatesTooltip))]
     [NotifyPropertyChangedFor(nameof(CanEnableAll))]
     [NotifyPropertyChangedFor(nameof(CanDisableAll))]
     [NotifyPropertyChangedFor(nameof(CanEnableSelected))]
@@ -133,8 +429,25 @@ public sealed partial class ContentViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(IsEmpty))]
     private bool _hasItems;
 
+    [ObservableProperty]
+    private bool _isEnriching;
+
+    [ObservableProperty]
+    private string _enrichHint = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdates))]
+    private bool _isCheckingUpdates;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdates))]
+    private bool _isUpdatingAny;
+
     public ContentViewModel(
         IContentManager content,
+        IContentMetadataReader metadataReader,
+        IContentOnlineLookupService onlineLookup,
+        IContentUpdateService updates,
         IVersionRepository versions,
         IMinecraftFolderService folders,
         MinecraftPaths paths,
@@ -142,6 +455,9 @@ public sealed partial class ContentViewModel : ViewModelBase
         ILogger<ContentViewModel> logger)
     {
         _content = content;
+        _metadataReader = metadataReader;
+        _onlineLookup = onlineLookup;
+        _updates = updates;
         _versions = versions;
         _folders = folders;
         _paths = paths;
@@ -157,6 +473,13 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     public string SectionDescription => Section.Description;
 
+    public string SearchPlaceholder => Section.Kind switch
+    {
+        ContentKind.Saves => "筛选存档名称或文件夹名…",
+        ContentKind.Mods => "筛选名称、作者、Mod ID 或文件名…",
+        _ => "筛选名称、描述或文件名…",
+    };
+
     public bool HasActiveVersion => ActiveVersion is not null;
 
     public string IsolationBadgeText => ActiveVersion is null
@@ -165,19 +488,56 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     public bool ShowSharedContentNotice => ActiveVersion is { VersionIsolation: false };
 
-    public bool CanImportFiles => HasActiveVersion
-                                  && Section.Kind is ContentKind.Mods or ContentKind.ResourcePacks or ContentKind.ShaderPacks;
+    public bool CanImportFiles => HasActiveVersion;
+
+    public string ImportFilesButtonText => Section.Kind == ContentKind.Saves ? "导入 ZIP…" : "导入文件…";
+
+    public string DropOverlayTitle => Section.Kind switch
+    {
+        ContentKind.Saves => "松开以导入存档",
+        ContentKind.ResourcePacks => "松开以导入资源包",
+        ContentKind.ShaderPacks => "松开以导入光影包",
+        _ => "松开以导入模组",
+    };
+
+    public string DropOverlayHint => Section.Kind switch
+    {
+        ContentKind.Saves => "支持包含 level.dat 的 .zip 压缩包或世界文件夹",
+        ContentKind.ResourcePacks => "支持 .zip 压缩包或解压后的文件夹",
+        ContentKind.ShaderPacks => "支持 .zip 压缩包或解压后的文件夹",
+        _ => "支持 .jar / .zip 模组文件",
+    };
 
     public bool CanImportFolder => HasActiveVersion
                                    && Section.Kind is ContentKind.ResourcePacks or ContentKind.ShaderPacks or ContentKind.Saves;
 
     public bool CanToggleEnabled => Section.Kind is ContentKind.Mods or ContentKind.ResourcePacks or ContentKind.ShaderPacks;
 
+    public bool CanCheckUpdates => CanToggleEnabled
+                                   && HasActiveVersion
+                                   && !IsCheckingUpdates
+                                   && !IsUpdatingAny
+                                   && _allItems.Any(i => !i.Pack.IsDirectory);
+
+    public string TargetEnvironmentLabel => ActiveVersion is { } v
+        ? ContentUpdateService.FormatEnvironment(v.MinecraftVersion, Section.Kind == ContentKind.Mods ? v.Loader : null)
+        : "";
+
+    public string CheckUpdatesTooltip => ActiveVersion is null
+        ? "请先选择目标版本"
+        : $"按当前版本匹配检查更新：{TargetEnvironmentLabel}";
+
     public string AllFilterText => $"全部 ({_totalCount})";
 
     public string EnabledFilterText => $"已启用 ({_enabledCount})";
 
     public string DisabledFilterText => $"已禁用 ({_disabledCount})";
+
+    public string UpdatableFilterText => $"可更新 ({_updatableCount})";
+
+    public bool HasAvailableUpdates => _updatableCount > 0;
+
+    public string UpdateAllButtonText => $"全部更新 ({_updatableCount})";
 
     public int SelectedCount => _selectedItems.Count;
 
@@ -216,7 +576,17 @@ public sealed partial class ContentViewModel : ViewModelBase
                 return "没有匹配当前搜索条件的内容。";
             }
 
-            if (_allPacks.Count > 0 && CanToggleEnabled && StatusFilter != ContentStatusFilter.All)
+            if (CanToggleEnabled && StatusFilter == ContentStatusFilter.Updatable)
+            {
+                if (!_hasCheckedUpdates)
+                {
+                    return $"还没有检查更新。点上方「检查更新」即可按 {TargetEnvironmentLabel} 匹配兼容的新版本。";
+                }
+
+                return $"当前没有适配 {TargetEnvironmentLabel} 的可更新资源。";
+            }
+
+            if (_allItems.Count > 0 && CanToggleEnabled && StatusFilter != ContentStatusFilter.All)
             {
                 return "当前筛选条件下没有内容。";
             }
@@ -224,7 +594,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             return Section.Kind switch
             {
                 ContentKind.Mods => "mods 文件夹还是空的，点上方「导入文件」或去「下载 → Mod」安装。",
-                ContentKind.Saves => "saves 文件夹还是空的，进游戏创建世界或点上方「导入文件夹」。",
+                ContentKind.Saves => "saves 文件夹还是空的，进游戏创建世界，点上方「导入 ZIP / 导入文件夹」，或直接拖入存档 ZIP。",
                 _ => "这个文件夹是空的，点上方按钮导入内容。",
             };
         }
@@ -239,6 +609,18 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         StatusFilter = ContentStatusFilter.All;
         await InitializeAsync();
+    }
+
+    public ContentDetailRequest BuildDetailRequest(ContentListItemViewModel item) =>
+        new(Section, ActiveVersion, EffectiveGameDirectory, item.Pack, item.Metadata, item.OnlineMatch, item.UpdateCheck);
+
+    public void CancelBackgroundWork()
+    {
+        _enrichCts?.Cancel();
+        _enrichCts?.Dispose();
+        _enrichCts = null;
+        IsEnriching = false;
+        EnrichHint = "";
     }
 
     private async Task InitializeAsync()
@@ -327,7 +709,10 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     private void ReloadPacks()
     {
-        _allPacks.Clear();
+        CancelBackgroundWork();
+        var generation = ++_loadGeneration;
+        _allItems.Clear();
+        _hasCheckedUpdates = false;
         ErrorMessage = null;
 
         if (ActiveVersion is null)
@@ -337,32 +722,519 @@ public sealed partial class ContentViewModel : ViewModelBase
             return;
         }
 
+        var kind = Section.Kind;
+        var canToggle = CanToggleEnabled;
+
         try
         {
-            _allPacks.AddRange(_content.List(Section.Kind, EffectiveGameDirectory));
+            var packs = _content.List(kind, EffectiveGameDirectory);
+            foreach (var pack in packs)
+            {
+                _allItems.Add(new ContentListItemViewModel(kind, pack, canToggle));
+            }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "读取 {Kind} 目录失败", Section.Kind);
-            ErrorMessage = $"读取 {ContentFolders.GetFolderName(Section.Kind)} 失败：{ex.Message}";
+            _logger.LogError(ex, "读取 {Kind} 目录失败", kind);
+            ErrorMessage = $"读取 {ContentFolders.GetFolderName(kind)} 失败：{ex.Message}";
         }
 
         RefreshSummaryCounts();
         ApplyFilter();
+
+        if (_allItems.Count > 0)
+        {
+            _enrichCts = new CancellationTokenSource();
+            _ = EnrichItemsAsync(generation, kind, _allItems.ToList(), _enrichCts.Token);
+        }
+    }
+
+    private async Task EnrichItemsAsync(
+        int generation,
+        ContentKind kind,
+        List<ContentListItemViewModel> snapshot,
+        CancellationToken ct)
+    {
+        try
+        {
+            IsEnriching = true;
+            EnrichHint = "正在读取本地信息…";
+
+            var localResults = await Task.Run(() =>
+            {
+                var results = new (ContentListItemViewModel Item, ContentMetadata Metadata)[snapshot.Count];
+                Parallel.For(
+                    0,
+                    snapshot.Count,
+                    new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+                    i =>
+                    {
+                        var item = snapshot[i];
+                        var metadata = _metadataReader.Read(kind, item.Pack, computeHash: false);
+                        results[i] = (item, metadata);
+                    });
+                return results;
+            }, ct);
+
+            if (generation != _loadGeneration || ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            foreach (var (item, metadata) in localResults)
+            {
+                item.SetMetadata(metadata);
+            }
+
+            SortAllItems();
+            if (_selectedItems.Count == 0)
+            {
+                ApplyFilter();
+            }
+
+            if (kind == ContentKind.Saves)
+            {
+                return;
+            }
+
+            var fileItems = snapshot.Where(i => !i.Pack.IsDirectory).ToList();
+            if (fileItems.Count == 0)
+            {
+                return;
+            }
+
+            EnrichHint = "正在匹配在线信息…";
+            await EnsureOnlineMatchesAsync(generation, fileItems, forceRefresh: false, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "补充内容元数据时出错");
+        }
+        finally
+        {
+            if (generation == _loadGeneration)
+            {
+                IsEnriching = false;
+                EnrichHint = "";
+                OnPropertyChanged(nameof(CanCheckUpdates));
+            }
+        }
+    }
+
+    private async Task EnsureOnlineMatchesAsync(
+        int generation,
+        IReadOnlyList<ContentListItemViewModel> fileItems,
+        bool forceRefresh,
+        CancellationToken ct)
+    {
+        var hashed = await Task.Run(() =>
+        {
+            var list = new List<(ContentListItemViewModel Item, string Sha1)>(fileItems.Count);
+            foreach (var item in fileItems)
+            {
+                ct.ThrowIfCancellationRequested();
+                var sha1 = !string.IsNullOrWhiteSpace(item.Metadata.Sha1)
+                    ? item.Metadata.Sha1
+                    : _metadataReader.ComputeSha1(item.Pack);
+                if (!string.IsNullOrWhiteSpace(sha1))
+                {
+                    list.Add((item, sha1));
+                }
+            }
+
+            return list;
+        }, ct);
+
+        if (generation != _loadGeneration || ct.IsCancellationRequested || hashed.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var (item, sha1) in hashed)
+        {
+            item.SetSha1(sha1);
+        }
+
+        var hashesToLookup = forceRefresh
+            ? hashed.Select(h => h.Sha1).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            : hashed.Where(h => h.Item.OnlineMatch is null).Select(h => h.Sha1).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        if (hashesToLookup.Count == 0)
+        {
+            return;
+        }
+
+        var matches = await _onlineLookup.LookupBySha1Async(hashesToLookup, forceRefresh: forceRefresh, ct);
+        if (generation != _loadGeneration || ct.IsCancellationRequested || matches.Count == 0)
+        {
+            return;
+        }
+
+        var titleChanged = false;
+        foreach (var (item, sha1) in hashed)
+        {
+            if (matches.TryGetValue(sha1, out var match))
+            {
+                var oldName = item.DisplayName;
+                item.SetOnlineMatch(match);
+                if (!string.Equals(oldName, item.DisplayName, StringComparison.Ordinal))
+                {
+                    titleChanged = true;
+                }
+            }
+        }
+
+        if (titleChanged)
+        {
+            SortAllItems();
+            if (_selectedItems.Count == 0)
+            {
+                ApplyFilter();
+            }
+        }
+    }
+
+    [RelayCommand]
+    private async Task CheckUpdatesAsync()
+    {
+        if (ActiveVersion is not { } targetVersion || !CanToggleEnabled || IsCheckingUpdates || IsUpdatingAny)
+        {
+            return;
+        }
+
+        var kind = Section.Kind;
+        if (kind == ContentKind.Mods && targetVersion.Loader == ModLoader.Vanilla)
+        {
+            ErrorMessage = "当前版本是原版（未安装 ModLoader），不会自动匹配 Mod 更新。";
+            return;
+        }
+
+        var fileItems = _allItems.Where(i => !i.Pack.IsDirectory).ToList();
+        if (fileItems.Count == 0)
+        {
+            return;
+        }
+
+        var generation = _loadGeneration;
+        var envLabel = ContentUpdateService.FormatEnvironment(
+            targetVersion.MinecraftVersion,
+            kind == ContentKind.Mods ? targetVersion.Loader : null);
+
+        try
+        {
+            IsCheckingUpdates = true;
+            ErrorMessage = null;
+            StatusMessage = null;
+            EnrichHint = $"正在按 {envLabel} 匹配更新…";
+            IsEnriching = true;
+
+            using var cts = new CancellationTokenSource();
+            await EnsureOnlineMatchesAsync(generation, fileItems, forceRefresh: false, cts.Token);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
+            var matched = fileItems.Where(i => i.OnlineMatch is not null).ToList();
+            var unmatchedCount = fileItems.Count - matched.Count;
+
+            if (matched.Count == 0)
+            {
+                _hasCheckedUpdates = true;
+                foreach (var item in fileItems)
+                {
+                    item.SetUpdateCheck(new ContentUpdateCheckResult(ContentUpdateStatus.NotMatched));
+                }
+
+                RefreshSummaryCounts();
+                if (StatusFilter == ContentStatusFilter.Updatable)
+                {
+                    ApplyFilter();
+                }
+
+                StatusMessage = "没有匹配到可用于自动更新的在线项目（可在各资源详情页中手动搜索）。";
+                return;
+            }
+
+            using var throttle = new SemaphoreSlim(4);
+            var tasks = matched.Select(async item =>
+            {
+                await throttle.WaitAsync(cts.Token);
+                try
+                {
+                    var result = await _updates.CheckUpdateAsync(
+                        kind,
+                        targetVersion,
+                        item.Pack,
+                        item.Metadata,
+                        item.OnlineMatch,
+                        cts.Token);
+                    return (item, result);
+                }
+                finally
+                {
+                    throttle.Release();
+                }
+            }).ToList();
+
+            var results = await Task.WhenAll(tasks);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
+            var availableCount = 0;
+            var upToDateCount = 0;
+            var noCompatibleCount = 0;
+            var errorCount = 0;
+
+            foreach (var (item, result) in results)
+            {
+                item.SetUpdateCheck(result);
+                switch (result.Status)
+                {
+                    case ContentUpdateStatus.UpdateAvailable:
+                        availableCount++;
+                        break;
+                    case ContentUpdateStatus.UpToDate:
+                        upToDateCount++;
+                        break;
+                    case ContentUpdateStatus.NoCompatibleVersion:
+                        noCompatibleCount++;
+                        break;
+                    case ContentUpdateStatus.Error:
+                        errorCount++;
+                        break;
+                }
+            }
+
+            foreach (var item in fileItems.Where(i => i.OnlineMatch is null))
+            {
+                item.SetUpdateCheck(new ContentUpdateCheckResult(ContentUpdateStatus.NotMatched));
+            }
+
+            _hasCheckedUpdates = true;
+            RefreshSummaryCounts();
+            if (StatusFilter == ContentStatusFilter.Updatable)
+            {
+                ApplyFilter();
+            }
+
+            var summaryParts = new List<string>();
+            if (availableCount > 0)
+            {
+                summaryParts.Add($"发现 {availableCount} 个可更新项");
+            }
+            else
+            {
+                summaryParts.Add("未发现新版本");
+            }
+
+            if (upToDateCount > 0)
+            {
+                summaryParts.Add($"{upToDateCount} 个已是最新");
+            }
+
+            if (noCompatibleCount > 0)
+            {
+                summaryParts.Add($"{noCompatibleCount} 个无匹配版本");
+            }
+
+            if (unmatchedCount > 0)
+            {
+                summaryParts.Add($"{unmatchedCount} 个未在线匹配");
+            }
+
+            if (errorCount > 0)
+            {
+                summaryParts.Add($"{errorCount} 个检查失败");
+            }
+
+            StatusMessage = $"已按 {envLabel} 检查：{string.Join("，", summaryParts)}。";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "检查内容更新失败");
+            ErrorMessage = "检查更新失败：" + ex.Message;
+        }
+        finally
+        {
+            IsCheckingUpdates = false;
+            IsEnriching = false;
+            EnrichHint = "";
+            OnPropertyChanged(nameof(EmptyHint));
+        }
+    }
+
+    [RelayCommand]
+    private async Task UpdateItemAsync(ContentListItemViewModel? item)
+    {
+        if (ActiveVersion is null || item is null || !item.CanUpdateItem || item.OnlineMatch is not { } match || item.UpdateCandidate is not { } candidate)
+        {
+            return;
+        }
+
+        try
+        {
+            IsUpdatingAny = true;
+            item.IsUpdating = true;
+            ErrorMessage = null;
+
+            var result = await _updates.ApplyUpdateAsync(
+                Section.Kind,
+                EffectiveGameDirectory,
+                item.Pack,
+                match,
+                candidate);
+
+            item.ApplyUpdated(result);
+            RefreshSummaryCounts();
+
+            if (StatusFilter == ContentStatusFilter.Updatable)
+            {
+                Items.Remove(item);
+                _selectedItems.Remove(item);
+                HasItems = Items.Count > 0;
+                NotifySelectionChanged();
+            }
+
+            StatusMessage = $"已将 {item.DisplayName} 更新至 {result.OnlineMatch.VersionNumber ?? candidate.Name}（匹配 {TargetEnvironmentLabel}）。";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "更新内容失败: {Path}", item.Pack.FullPath);
+            ErrorMessage = $"更新 {item.DisplayName} 失败：{ex.Message}";
+        }
+        finally
+        {
+            item.IsUpdating = false;
+            IsUpdatingAny = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task UpdateAllAsync()
+    {
+        if (ActiveVersion is null || IsUpdatingAny || IsCheckingUpdates)
+        {
+            return;
+        }
+
+        var targets = _allItems.Where(i => i.HasUpdate && i.OnlineMatch is not null && i.UpdateCandidate is not null).ToList();
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        var previewLines = targets.Take(8)
+            .Select(i => $"• {i.DisplayName} → {i.UpdateCandidate!.VersionNumber}")
+            .ToList();
+        if (targets.Count > 8)
+        {
+            previewLines.Add($"• 另有 {targets.Count - 8} 项…");
+        }
+
+        var body = $"将以下 {targets.Count} 个资源更新至适配 {TargetEnvironmentLabel} 的版本：\n{string.Join("\n", previewLines)}";
+        if (!await _dialogs.ShowConfirmAsync("确认批量更新", body, "全部更新", "取消"))
+        {
+            return;
+        }
+
+        IsUpdatingAny = true;
+        ErrorMessage = null;
+        var updated = 0;
+        var errors = new List<string>();
+        var gameDirectory = EffectiveGameDirectory;
+
+        try
+        {
+            foreach (var item in targets)
+            {
+                if (item.OnlineMatch is not { } match || item.UpdateCandidate is not { } candidate)
+                {
+                    continue;
+                }
+
+                item.IsUpdating = true;
+                StatusMessage = $"正在更新 ({updated + errors.Count + 1}/{targets.Count})：{item.DisplayName}…";
+
+                try
+                {
+                    var result = await _updates.ApplyUpdateAsync(Section.Kind, gameDirectory, item.Pack, match, candidate);
+                    item.ApplyUpdated(result);
+                    updated++;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "批量更新失败: {Path}", item.Pack.FullPath);
+                    errors.Add($"{item.DisplayName}：{ex.Message}");
+                }
+                finally
+                {
+                    item.IsUpdating = false;
+                }
+            }
+        }
+        finally
+        {
+            IsUpdatingAny = false;
+        }
+
+        RefreshSummaryCounts();
+        if (StatusFilter == ContentStatusFilter.Updatable)
+        {
+            ApplyFilter();
+        }
+
+        if (updated > 0)
+        {
+            StatusMessage = $"已按 {TargetEnvironmentLabel} 更新 {updated} 项。";
+        }
+        else
+        {
+            StatusMessage = null;
+        }
+
+        if (errors.Count > 0)
+        {
+            var preview = string.Join("\n", errors.Take(3));
+            ErrorMessage = errors.Count > 3
+                ? $"{preview}\n另有 {errors.Count - 3} 项失败。"
+                : preview;
+        }
+    }
+
+    private void SortAllItems()
+    {
+        _allItems.Sort((a, b) =>
+        {
+            var byName = StringComparer.CurrentCultureIgnoreCase.Compare(a.DisplayName, b.DisplayName);
+            return byName != 0
+                ? byName
+                : StringComparer.CurrentCultureIgnoreCase.Compare(a.Pack.Name, b.Pack.Name);
+        });
     }
 
     private void RefreshSummaryCounts()
     {
-        _totalCount = _allPacks.Count;
-        _enabledCount = _allPacks.Count(p => p.IsEnabled);
-        _toggleableEnabledCount = _allPacks.Count(p => !p.IsDirectory && p.IsEnabled);
-        _disabledCount = _allPacks.Count(p => p.IsDisabled);
+        _totalCount = _allItems.Count;
+        _enabledCount = _allItems.Count(i => i.IsEnabled);
+        _toggleableEnabledCount = _allItems.Count(i => !i.Pack.IsDirectory && i.IsEnabled);
+        _disabledCount = _allItems.Count(i => i.IsDisabled);
+        _updatableCount = _allItems.Count(i => i.HasUpdate);
 
         OnPropertyChanged(nameof(AllFilterText));
         OnPropertyChanged(nameof(EnabledFilterText));
         OnPropertyChanged(nameof(DisabledFilterText));
+        OnPropertyChanged(nameof(UpdatableFilterText));
+        OnPropertyChanged(nameof(HasAvailableUpdates));
+        OnPropertyChanged(nameof(UpdateAllButtonText));
         OnPropertyChanged(nameof(CanEnableAll));
         OnPropertyChanged(nameof(CanDisableAll));
+        OnPropertyChanged(nameof(CanCheckUpdates));
     }
 
     private void NotifySelectionChanged()
@@ -382,29 +1254,32 @@ public sealed partial class ContentViewModel : ViewModelBase
         var query = string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim();
         var canToggle = CanToggleEnabled;
 
-        foreach (var pack in _allPacks)
+        foreach (var item in _allItems)
         {
             if (canToggle)
             {
-                if (StatusFilter == ContentStatusFilter.Enabled && !pack.IsEnabled)
+                if (StatusFilter == ContentStatusFilter.Enabled && !item.IsEnabled)
                 {
                     continue;
                 }
 
-                if (StatusFilter == ContentStatusFilter.Disabled && !pack.IsDisabled)
+                if (StatusFilter == ContentStatusFilter.Disabled && !item.IsDisabled)
+                {
+                    continue;
+                }
+
+                if (StatusFilter == ContentStatusFilter.Updatable && !item.HasUpdate)
                 {
                     continue;
                 }
             }
 
-            if (query is not null
-                && !pack.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !pack.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            if (query is not null && !item.MatchesQuery(query))
             {
                 continue;
             }
 
-            Items.Add(new ContentListItemViewModel(pack, canToggle));
+            Items.Add(item);
         }
 
         HasItems = Items.Count > 0;
@@ -455,7 +1330,8 @@ public sealed partial class ContentViewModel : ViewModelBase
             }
             catch (IOException) when (!overwriteAll)
             {
-                var name = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                var name = (Section.Kind == ContentKind.Saves ? _content.TryResolveSaveZipFolderName(source) : null)
+                           ?? Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
                 var (confirmed, applyAll) = await _dialogs.ShowConfirmWithCheckBoxAsync(
                     "目标已存在",
                     $"“{name}”已经存在，要覆盖吗？",
@@ -510,16 +1386,10 @@ public sealed partial class ContentViewModel : ViewModelBase
         {
             ErrorMessage = null;
             var updated = _content.SetEnabled(Section.Kind, EffectiveGameDirectory, item.Pack, !item.IsEnabled);
-            var index = _allPacks.IndexOf(item.Pack);
-            if (index >= 0)
-            {
-                _allPacks[index] = updated;
-            }
-
             item.Update(updated);
             StatusMessage = updated.IsDisabled
-                ? $"已禁用 {updated.DisplayName}"
-                : $"已启用 {updated.DisplayName}";
+                ? $"已禁用 {item.DisplayName}"
+                : $"已启用 {item.DisplayName}";
 
             if ((StatusFilter == ContentStatusFilter.Enabled && updated.IsDisabled)
                 || (StatusFilter == ContentStatusFilter.Disabled && updated.IsEnabled))
@@ -541,21 +1411,21 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     [RelayCommand]
     private void EnableSelected() =>
-        SetEnabledBatch(_selectedItems.Where(i => i.CanToggle).Select(i => i.Pack).ToList(), enabled: true);
+        SetEnabledBatch(_selectedItems.Where(i => i.CanToggle).ToList(), enabled: true);
 
     [RelayCommand]
     private void DisableSelected() =>
-        SetEnabledBatch(_selectedItems.Where(i => i.CanToggle).Select(i => i.Pack).ToList(), enabled: false);
+        SetEnabledBatch(_selectedItems.Where(i => i.CanToggle).ToList(), enabled: false);
 
     [RelayCommand]
     private void EnableAll() =>
-        SetEnabledBatch(_allPacks.Where(p => !p.IsDirectory && p.IsDisabled).ToList(), enabled: true);
+        SetEnabledBatch(_allItems.Where(i => i.CanToggle && i.IsDisabled).ToList(), enabled: true);
 
     [RelayCommand]
     private void DisableAll() =>
-        SetEnabledBatch(_allPacks.Where(p => !p.IsDirectory && p.IsEnabled).ToList(), enabled: false);
+        SetEnabledBatch(_allItems.Where(i => i.CanToggle && i.IsEnabled).ToList(), enabled: false);
 
-    private void SetEnabledBatch(IReadOnlyList<ContentPack> targets, bool enabled)
+    private void SetEnabledBatch(IReadOnlyList<ContentListItemViewModel> targets, bool enabled)
     {
         if (ActiveVersion is null || !CanToggleEnabled || targets.Count == 0)
         {
@@ -569,28 +1439,23 @@ public sealed partial class ContentViewModel : ViewModelBase
         var changed = 0;
         var errors = new List<string>();
 
-        foreach (var pack in targets)
+        foreach (var item in targets)
         {
-            if (pack.IsDirectory || pack.IsEnabled == enabled)
+            if (!item.CanToggle || item.IsEnabled == enabled)
             {
                 continue;
             }
 
             try
             {
-                var updated = _content.SetEnabled(Section.Kind, gameDirectory, pack, enabled);
-                var index = _allPacks.IndexOf(pack);
-                if (index >= 0)
-                {
-                    _allPacks[index] = updated;
-                }
-
+                var updated = _content.SetEnabled(Section.Kind, gameDirectory, item.Pack, enabled);
+                item.Update(updated);
                 changed++;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "批量切换启用状态失败: {Path}", pack.FullPath);
-                errors.Add($"{pack.DisplayName}：{ex.Message}");
+                _logger.LogError(ex, "批量切换启用状态失败: {Path}", item.Pack.FullPath);
+                errors.Add($"{item.DisplayName}：{ex.Message}");
             }
         }
 
@@ -638,8 +1503,8 @@ public sealed partial class ContentViewModel : ViewModelBase
         }
 
         var warning = Section.Kind == ContentKind.Saves
-            ? $"确定要删除存档“{item.DisplayName}”吗？\n删除后无法恢复（将从磁盘永久删除）。"
-            : $"确定要删除“{item.DisplayName}”吗？";
+            ? $"确定要删除存档“{item.DisplayName}”吗？\n文件夹：{item.Pack.Name}\n删除后无法恢复（将从磁盘永久删除）。"
+            : $"确定要删除“{item.DisplayName}”吗？\n文件：{item.Pack.Name}";
 
         if (!await _dialogs.ShowConfirmAsync("确认删除", warning, "删除", "取消"))
         {
@@ -649,7 +1514,7 @@ public sealed partial class ContentViewModel : ViewModelBase
         try
         {
             _content.Delete(Section.Kind, EffectiveGameDirectory, item.Pack);
-            _allPacks.Remove(item.Pack);
+            _allItems.Remove(item);
             Items.Remove(item);
             _selectedItems.Remove(item);
             HasItems = Items.Count > 0;
