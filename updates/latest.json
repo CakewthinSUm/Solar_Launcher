@@ -1,30 +1,30 @@
 {
-    "schemaVersion":  2,
-    "updatedAt":  "2026-12-13T13:31:49.8207217+00:00",
-    "channels":  {
-                     "stable":  null,
-                     "prerelease":  {
-                                        "version":  "0.3.1-beta",
-                                        "tag":  "v0.3.1-beta",
-                                        "title":  "v0.3.1-beta",
-                                        "prerelease":  true,
-                                        "publishedAt":  "2026-12-13T13:31:49.7287744+00:00",
-                                        "notes":  "## 更新内容\n\n- **Java 版本管理与自动下载**：参考 PCL 改进多源 Java 探测与元数据识别，新增 Mojang 官方 Java 运行时自动/手动下载，并升级全局设置、单版本设置与首页卡片的 Java 管理体验（#59）\n- **Mod 禁用状态与批量管理**：新增 Mods/资源包/光影的「全部 / 已启用 / 已禁用」状态筛选、多选批量启停与一键全启/全禁，完善 `.disabled` 扩展名校验与安装器防重复逻辑（#60）\n- **双通道静态更新清单**：支持正式版与预发布版双通道静态更新清单（`updates/latest.json`），进一步优化应用内更新检查稳定性（#58）\n\n## 下载\n\n- **x64**：`SolarLauncher-0.3.1-beta-win-x64-singlefile.exe`\n- **ARM64**：`SolarLauncher-0.3.1-beta-win-arm64-singlefile.exe`\n- **静态更新清单**：`latest.json`\n- **SHA-256 校验**：`SHA256SUMS.txt`\n\n单文件、自包含，下载后直接运行（可自由重命名）。",
-                                        "releaseUrl":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.1-beta",
-                                        "assets":  {
-                                                       "win-x64-singlefile":  {
-                                                                                  "name":  "SolarLauncher-0.3.1-beta-win-x64-singlefile.exe",
-                                                                                  "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.1-beta/SolarLauncher-0.3.1-beta-win-x64-singlefile.exe",
-                                                                                  "sha256":  "46e4b71f1d92760215e68ff53a4ae612ddbad088f6263bab0362e62cc8f91c22",
-                                                                                  "size":  69071179
-                                                                              },
-                                                       "win-arm64-singlefile":  {
-                                                                                    "name":  "SolarLauncher-0.3.1-beta-win-arm64-singlefile.exe",
-                                                                                    "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.1-beta/SolarLauncher-0.3.1-beta-win-arm64-singlefile.exe",
-                                                                                    "sha256":  "3151f7a6f189ef9b313846c219bd2589bea92c0c02d5f652dde4693f65c9cab1",
-                                                                                    "size":  66813388
-                                                                                }
-                                                   }
-                                    }
-                 }
+  "schemaVersion": 2,
+  "updatedAt": "2026-12-21T03:31:41.1459102+00:00",
+  "channels": {
+    "stable": null,
+    "prerelease": {
+      "version": "0.3.2-beta",
+      "tag": "v0.3.2-beta",
+      "title": "v0.3.2-beta",
+      "prerelease": true,
+      "publishedAt": "2026-12-21T03:31:41.1244296+00:00",
+      "notes": "## 更新内容\n\n- **管理页真实名称、图标与详情页**：解析 Mods / 资源包 / 光影本地元数据与图标（支持 `fabric.mod.json`、`quilt.mod.json`、`neoforge.mods.toml`、`mods.toml`、`mcmod.info`、`litemod.json`、`MANIFEST.MF`、`pack.mcmeta`、`shaders.properties` 及存档 `level.dat`），接入 Modrinth SHA-1 批量反查缓存，并新增独立详情页支持复制文件信息、站内联合搜索与「按哈希匹配」（#64）\n- **兼容更新检查与「可更新」分组**：新增严格匹配当前 MC 版本与 ModLoader 的更新服务，管理页增加「可更新」筛选、`检查更新`、行内 `更新` 与带确认的 `全部更新`，下载后校验 SHA-1、备份旧文件并保留 `.disabled` 状态（#64）\n- **存档打包导出与导入**：支持将存档流式打包导出为 ZIP（安全跳过 `session.lock`），列表页支持 `导入 ZIP…` 与全管理页拖拽导入（含 Zip-Slip 与超限校验）（#64）\n- **主页快捷卡片与回车启动**：修复主页「最近游玩与收藏」卡片按钮点击无响应的问题，并支持在主页按 `Enter` 键快速启动游戏（#63）\n- **浅色模式列表复选框修复**：为 `ContentPage`、`AddonProjectPage`、`AddonDownloadPage` 与 `DownloadPage` 的 `ListViewItem` 补齐 `DefaultListViewItemStyle` 继承，恢复浅色模式下清晰的复选框边框、选中态与圆角外观（#62）\n\n## 下载\n\n- **x64**：`SolarLauncher-0.3.2-beta-win-x64-singlefile.exe`\n- **ARM64**：`SolarLauncher-0.3.2-beta-win-arm64-singlefile.exe`\n- **静态更新清单**：`latest.json`\n- **SHA-256 校验**：`SHA256SUMS.txt`\n\n单文件、自包含，下载后直接运行（可自由重命名）。",
+      "releaseUrl": "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.2-beta",
+      "assets": {
+        "win-x64-singlefile": {
+          "name": "SolarLauncher-0.3.2-beta-win-x64-singlefile.exe",
+          "url": "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.2-beta/SolarLauncher-0.3.2-beta-win-x64-singlefile.exe",
+          "sha256": "4c5b74f7284088fd1053c51adc54406d6a80ff9d3cda395542e5015523bc7cda",
+          "size": 69155834
+        },
+        "win-arm64-singlefile": {
+          "name": "SolarLauncher-0.3.2-beta-win-arm64-singlefile.exe",
+          "url": "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.2-beta/SolarLauncher-0.3.2-beta-win-arm64-singlefile.exe",
+          "sha256": "e75e65d71c0b647d4d3396daa2cfb6344e58e3f09fc89992d6bcd208db4ca092",
+          "size": 66898047
+        }
+      }
+    }
+  }
 }
