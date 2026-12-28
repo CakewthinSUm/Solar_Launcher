@@ -59,7 +59,16 @@ public sealed partial class ContentPage : PageBase
     protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
     {
         base.OnNavigatingFrom(e);
-        ViewModel.CancelBackgroundWork();
+        ViewModel.CancelBackgroundWork(stopWatcher: true);
+    }
+
+    private void RefreshAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (ViewModel.HasActiveVersion)
+        {
+            ViewModel.LoadCommand.Execute(null);
+            args.Handled = true;
+        }
     }
 
     private void SectionBar_SectionSelected(object? sender, string key)
@@ -227,6 +236,146 @@ public sealed partial class ContentPage : PageBase
         }
     }
 
+    private void ItemContextFlyout_Opening(object? sender, object e)
+    {
+        if (sender is not MenuFlyout flyout
+            || flyout.Target is not FrameworkElement { DataContext: ContentListItemViewModel item })
+        {
+            return;
+        }
+
+        flyout.Items.Clear();
+
+        var selected = ContentListView.SelectedItems
+            .OfType<ContentListItemViewModel>()
+            .ToList();
+
+        if (selected.Count > 1 && selected.Contains(item))
+        {
+            BuildMultiSelectMenu(flyout, selected);
+        }
+        else
+        {
+            BuildSingleItemMenu(flyout, item);
+        }
+    }
+
+    private void BuildSingleItemMenu(MenuFlyout flyout, ContentListItemViewModel item)
+    {
+        if (item.CanToggle)
+        {
+            var toggleItem = CreateMenuItem(
+                item.ToggleButtonText,
+                item.ToggleButtonGlyph,
+                () => ViewModel.TogglePackEnabledCommand.Execute(item));
+            flyout.Items.Add(toggleItem);
+        }
+
+        if (item.CanUpdateItem)
+        {
+            flyout.Items.Add(CreateMenuItem(
+                $"更新至 {item.UpdateCandidate!.VersionNumber}",
+                "\uE896",
+                () => ViewModel.UpdateItemCommand.Execute(item)));
+        }
+
+        if (flyout.Items.Count > 0)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        flyout.Items.Add(CreateMenuItem("查看详情", "\uE946", () => OpenDetail(item)));
+        flyout.Items.Add(CreateMenuItem("在资源管理器中定位", "\uE8B7", () => ViewModel.RevealCommand.Execute(item)));
+        flyout.Items.Add(CreateMenuItem("复制完整文件名", "\uE8C8", () => CopyFileNames([item])));
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        flyout.Items.Add(CreateMenuItem("删除", "\uE74D", () => ViewModel.DeleteCommand.Execute(item)));
+    }
+
+    private void BuildMultiSelectMenu(MenuFlyout flyout, IReadOnlyList<ContentListItemViewModel> selected)
+    {
+        if (ViewModel.CanToggleEnabled)
+        {
+            var enableCount = ViewModel.SelectedEnableCount;
+            var enableItem = CreateMenuItem(
+                enableCount > 0 ? $"启用 ({enableCount})" : "启用",
+                "\uE930",
+                () => ViewModel.EnableSelectedCommand.Execute(null));
+            enableItem.IsEnabled = ViewModel.CanEnableSelected;
+            flyout.Items.Add(enableItem);
+
+            var disableCount = ViewModel.SelectedDisableCount;
+            var disableItem = CreateMenuItem(
+                disableCount > 0 ? $"禁用 ({disableCount})" : "禁用",
+                "\uF140",
+                () => ViewModel.DisableSelectedCommand.Execute(null));
+            disableItem.IsEnabled = ViewModel.CanDisableSelected;
+            flyout.Items.Add(disableItem);
+        }
+
+        if (ViewModel.SelectedUpdatableCount > 0)
+        {
+            var updateItem = CreateMenuItem(
+                $"更新 ({ViewModel.SelectedUpdatableCount})",
+                "\uE896",
+                () => ViewModel.UpdateSelectedCommand.Execute(null));
+            updateItem.IsEnabled = ViewModel.CanUpdateSelected;
+            flyout.Items.Add(updateItem);
+        }
+
+        if (flyout.Items.Count > 0)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        flyout.Items.Add(CreateMenuItem(
+            $"复制文件名 ({selected.Count})",
+            "\uE8C8",
+            () => CopyFileNames(selected)));
+        flyout.Items.Add(CreateMenuItem(
+            "取消选择",
+            "\uE711",
+            () => ContentListView.SelectedItems.Clear()));
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        flyout.Items.Add(CreateMenuItem(
+            $"删除 ({selected.Count})",
+            "\uE74D",
+            () => ViewModel.DeleteSelectedCommand.Execute(null)));
+    }
+
+    private static MenuFlyoutItem CreateMenuItem(string text, string glyph, Action onClick)
+    {
+        var menuItem = new MenuFlyoutItem
+        {
+            Text = text,
+            Icon = new FontIcon { Glyph = glyph },
+        };
+        menuItem.Click += (_, _) => onClick();
+        return menuItem;
+    }
+
+    private void CopyFileNames(IReadOnlyList<ContentListItemViewModel> items)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var text = string.Join(Environment.NewLine, items.Select(i => i.Pack.Name));
+            var package = new DataPackage();
+            package.SetText(text);
+            Clipboard.SetContent(package);
+            ViewModel.StatusMessage = items.Count == 1
+                ? $"已复制：{items[0].Pack.Name}"
+                : $"已复制 {items.Count} 个文件名";
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = "复制失败：" + ex.Message;
+        }
+    }
+
     private void Details_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: ContentListItemViewModel item })
@@ -264,42 +413,6 @@ public sealed partial class ContentPage : PageBase
         if (sender is FrameworkElement { DataContext: ContentListItemViewModel item })
         {
             ViewModel.TogglePackEnabledCommand.Execute(item);
-        }
-    }
-
-    private void Reveal_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { DataContext: ContentListItemViewModel item })
-        {
-            ViewModel.RevealCommand.Execute(item);
-        }
-    }
-
-    private void CopyFileName_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { DataContext: ContentListItemViewModel item })
-        {
-            return;
-        }
-
-        try
-        {
-            var package = new DataPackage();
-            package.SetText(item.Pack.Name);
-            Clipboard.SetContent(package);
-            ViewModel.StatusMessage = $"已复制：{item.Pack.Name}";
-        }
-        catch (Exception ex)
-        {
-            ViewModel.ErrorMessage = "复制失败：" + ex.Message;
-        }
-    }
-
-    private void Delete_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { DataContext: ContentListItemViewModel item })
-        {
-            ViewModel.DeleteCommand.Execute(item);
         }
     }
 

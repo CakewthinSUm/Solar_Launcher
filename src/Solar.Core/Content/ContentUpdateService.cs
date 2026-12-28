@@ -396,6 +396,9 @@ public sealed class ContentUpdateService(
         return false;
     }
 
+    public static bool ShouldIncludeInUpdate(ContentPack pack, bool onlyEnabled) =>
+        !pack.IsDirectory && (!onlyEnabled || pack.IsEnabled);
+
     public static string FormatEnvironment(string? mcVersion, ModLoader? loader)
     {
         if (string.IsNullOrWhiteSpace(mcVersion))

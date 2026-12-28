@@ -194,6 +194,8 @@ public sealed partial class ContentListItemViewModel(
 
     public string ToggleButtonText => Pack.IsEnabled ? "禁用" : "启用";
 
+    public string ToggleButtonGlyph => Pack.IsEnabled ? "\uF140" : "\uE930";
+
     public double RowOpacity => Pack.IsDisabled ? 0.55 : 1.0;
 
     public bool HasLocalIcon => Metadata.HasIcon;
@@ -303,6 +305,7 @@ public sealed partial class ContentListItemViewModel(
         OnPropertyChanged(nameof(IsDisabled));
         OnPropertyChanged(nameof(CanToggle));
         OnPropertyChanged(nameof(ToggleButtonText));
+        OnPropertyChanged(nameof(ToggleButtonGlyph));
         OnPropertyChanged(nameof(RowOpacity));
         OnPropertyChanged(nameof(HasLocalIcon));
         OnPropertyChanged(nameof(IconPath));
@@ -363,10 +366,14 @@ public sealed partial class ContentViewModel : ViewModelBase
     private readonly List<ContentListItemViewModel> _allItems = [];
     private readonly List<ContentListItemViewModel> _selectedItems = [];
     private CancellationTokenSource? _enrichCts;
+    private FileSystemWatcher? _watcher;
+    private CancellationTokenSource? _watcherDebounceCts;
+    private string? _watchedDirectory;
+    private int _suppressWatcherCount;
+    private long _suppressWatcherUntilTicks;
     private int _loadGeneration;
     private int _totalCount;
     private int _enabledCount;
-    private int _toggleableEnabledCount;
     private int _disabledCount;
     private int _updatableCount;
     private bool _hasCheckedUpdates;
@@ -385,8 +392,6 @@ public sealed partial class ContentViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(CanToggleEnabled))]
     [NotifyPropertyChangedFor(nameof(CanCheckUpdates))]
     [NotifyPropertyChangedFor(nameof(CheckUpdatesTooltip))]
-    [NotifyPropertyChangedFor(nameof(CanEnableAll))]
-    [NotifyPropertyChangedFor(nameof(CanDisableAll))]
     [NotifyPropertyChangedFor(nameof(CanEnableSelected))]
     [NotifyPropertyChangedFor(nameof(CanDisableSelected))]
     [NotifyPropertyChangedFor(nameof(EmptyHint))]
@@ -404,8 +409,6 @@ public sealed partial class ContentViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(CanImportFolder))]
     [NotifyPropertyChangedFor(nameof(CanCheckUpdates))]
     [NotifyPropertyChangedFor(nameof(CheckUpdatesTooltip))]
-    [NotifyPropertyChangedFor(nameof(CanEnableAll))]
-    [NotifyPropertyChangedFor(nameof(CanDisableAll))]
     [NotifyPropertyChangedFor(nameof(CanEnableSelected))]
     [NotifyPropertyChangedFor(nameof(CanDisableSelected))]
     [NotifyPropertyChangedFor(nameof(EmptyHint))]
@@ -437,11 +440,18 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCheckUpdates))]
+    [NotifyPropertyChangedFor(nameof(CanChangeUpdateScope))]
     private bool _isCheckingUpdates;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCheckUpdates))]
+    [NotifyPropertyChangedFor(nameof(CanChangeUpdateScope))]
     private bool _isUpdatingAny;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CheckUpdatesTooltip))]
+    [NotifyPropertyChangedFor(nameof(EmptyHint))]
+    private bool _onlyUpdateEnabled = true;
 
     public ContentViewModel(
         IContentManager content,
@@ -519,13 +529,17 @@ public sealed partial class ContentViewModel : ViewModelBase
                                    && !IsUpdatingAny
                                    && _allItems.Any(i => !i.Pack.IsDirectory);
 
+    public bool CanChangeUpdateScope => !IsCheckingUpdates && !IsUpdatingAny;
+
     public string TargetEnvironmentLabel => ActiveVersion is { } v
         ? ContentUpdateService.FormatEnvironment(v.MinecraftVersion, Section.Kind == ContentKind.Mods ? v.Loader : null)
         : "";
 
     public string CheckUpdatesTooltip => ActiveVersion is null
         ? "请先选择目标版本"
-        : $"按当前版本匹配检查更新：{TargetEnvironmentLabel}";
+        : OnlyUpdateEnabled
+            ? $"按当前版本匹配检查更新（仅已启用项）：{TargetEnvironmentLabel}"
+            : $"按当前版本匹配检查更新（包含已禁用项）：{TargetEnvironmentLabel}";
 
     public string AllFilterText => $"全部 ({_totalCount})";
 
@@ -547,9 +561,13 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     public bool CanDisableSelected => CanToggleEnabled && HasActiveVersion && _selectedItems.Any(i => i.CanToggle && i.IsEnabled);
 
-    public bool CanEnableAll => CanToggleEnabled && HasActiveVersion && _disabledCount > 0;
+    public int SelectedEnableCount => _selectedItems.Count(i => i.CanToggle && i.IsDisabled);
 
-    public bool CanDisableAll => CanToggleEnabled && HasActiveVersion && _toggleableEnabledCount > 0;
+    public int SelectedDisableCount => _selectedItems.Count(i => i.CanToggle && i.IsEnabled);
+
+    public int SelectedUpdatableCount => _selectedItems.Count(i => i.HasUpdate && i.OnlineMatch is not null && i.UpdateCandidate is not null);
+
+    public bool CanUpdateSelected => !IsUpdatingAny && !IsCheckingUpdates && SelectedUpdatableCount > 0;
 
     public string EffectiveGameDirectory => ActiveVersion is { } version
         ? _paths.ResolveGameDirectory(version.Id, version.VersionIsolation)
@@ -580,10 +598,19 @@ public sealed partial class ContentViewModel : ViewModelBase
             {
                 if (!_hasCheckedUpdates)
                 {
-                    return $"还没有检查更新。点上方「检查更新」即可按 {TargetEnvironmentLabel} 匹配兼容的新版本。";
+                    return OnlyUpdateEnabled
+                        ? $"还没有检查更新。点上方「检查更新」即可按 {TargetEnvironmentLabel} 匹配已启用项的兼容新版本。"
+                        : $"还没有检查更新。点上方「检查更新」即可按 {TargetEnvironmentLabel} 匹配兼容的新版本。";
                 }
 
-                return $"当前没有适配 {TargetEnvironmentLabel} 的可更新资源。";
+                if (OnlyUpdateEnabled && _allItems.Any(i => i.HasUpdate && i.IsDisabled))
+                {
+                    return $"当前没有适配 {TargetEnvironmentLabel} 的已启用可更新资源（取消勾选「仅更新已启用」可查看已禁用项的更新）。";
+                }
+
+                return OnlyUpdateEnabled
+                    ? $"当前没有适配 {TargetEnvironmentLabel} 的已启用可更新资源。"
+                    : $"当前没有适配 {TargetEnvironmentLabel} 的可更新资源。";
             }
 
             if (_allItems.Count > 0 && CanToggleEnabled && StatusFilter != ContentStatusFilter.All)
@@ -614,13 +641,152 @@ public sealed partial class ContentViewModel : ViewModelBase
     public ContentDetailRequest BuildDetailRequest(ContentListItemViewModel item) =>
         new(Section, ActiveVersion, EffectiveGameDirectory, item.Pack, item.Metadata, item.OnlineMatch, item.UpdateCheck);
 
-    public void CancelBackgroundWork()
+    public void CancelBackgroundWork(bool stopWatcher = false)
     {
         _enrichCts?.Cancel();
         _enrichCts?.Dispose();
         _enrichCts = null;
         IsEnriching = false;
         EnrichHint = "";
+
+        if (stopWatcher)
+        {
+            StopWatcher();
+        }
+    }
+
+    private void EnsureWatcher()
+    {
+        var dir = ContentDirectory;
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        {
+            StopWatcher();
+            return;
+        }
+
+        if (_watcher is not null && string.Equals(_watchedDirectory, dir, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        StopWatcher();
+
+        try
+        {
+            var watcher = new FileSystemWatcher(dir)
+            {
+                IncludeSubdirectories = false,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                EnableRaisingEvents = true,
+            };
+            watcher.Created += OnDirectoryEntryChanged;
+            watcher.Deleted += OnDirectoryEntryChanged;
+            watcher.Renamed += OnDirectoryEntryChanged;
+            watcher.Changed += OnDirectoryEntryChanged;
+            _watcher = watcher;
+            _watchedDirectory = dir;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "监听目录变动失败: {Dir}", dir);
+        }
+    }
+
+    private void StopWatcher()
+    {
+        _watcherDebounceCts?.Cancel();
+        _watcherDebounceCts?.Dispose();
+        _watcherDebounceCts = null;
+
+        if (_watcher is { } watcher)
+        {
+            watcher.EnableRaisingEvents = false;
+            watcher.Created -= OnDirectoryEntryChanged;
+            watcher.Deleted -= OnDirectoryEntryChanged;
+            watcher.Renamed -= OnDirectoryEntryChanged;
+            watcher.Changed -= OnDirectoryEntryChanged;
+            watcher.Dispose();
+            _watcher = null;
+        }
+
+        _watchedDirectory = null;
+    }
+
+    private void OnDirectoryEntryChanged(object sender, FileSystemEventArgs e)
+    {
+        if (Volatile.Read(ref _suppressWatcherCount) > 0
+            || Environment.TickCount64 < Volatile.Read(ref _suppressWatcherUntilTicks)
+            || IsCheckingUpdates
+            || IsUpdatingAny)
+        {
+            return;
+        }
+
+        if (IsTransientTempFile(e.Name))
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _watcherDebounceCts, cts);
+        previous?.Cancel();
+        previous?.Dispose();
+
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(350, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!token.IsCancellationRequested
+                    && Volatile.Read(ref _suppressWatcherCount) == 0
+                    && Environment.TickCount64 >= Volatile.Read(ref _suppressWatcherUntilTicks)
+                    && !IsCheckingUpdates
+                    && !IsUpdatingAny)
+                {
+                    ReloadPacks();
+                }
+            });
+        }, token);
+    }
+
+    private static bool IsTransientTempFile(string? name) =>
+        !string.IsNullOrWhiteSpace(name)
+        && (name.EndsWith(".updating", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".conflict", StringComparison.OrdinalIgnoreCase));
+
+    private IDisposable SuppressFileWatcher()
+    {
+        Interlocked.Increment(ref _suppressWatcherCount);
+        return new WatcherSuppressionScope(this);
+    }
+
+    private sealed class WatcherSuppressionScope(ContentViewModel owner) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                Volatile.Write(ref owner._suppressWatcherUntilTicks, Environment.TickCount64 + 600);
+                Interlocked.Decrement(ref owner._suppressWatcherCount);
+            }
+        }
     }
 
     private async Task InitializeAsync()
@@ -696,6 +862,23 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     partial void OnStatusFilterChanged(ContentStatusFilter value) => ApplyFilter();
 
+    partial void OnOnlyUpdateEnabledChanged(bool value)
+    {
+        RefreshSummaryCounts();
+        if (StatusFilter == ContentStatusFilter.Updatable)
+        {
+            ApplyFilter();
+        }
+
+        if (!value
+            && _hasCheckedUpdates
+            && !IsCheckingUpdates
+            && _allItems.Any(i => !i.Pack.IsDirectory && i.IsDisabled && i.UpdateCheck is null))
+        {
+            StatusMessage = "已包含已禁用项；之前跳过的已禁用项可点击「检查更新」进行检查。";
+        }
+    }
+
     public void UpdateSelection(IReadOnlyList<ContentListItemViewModel> selected)
     {
         _selectedItems.Clear();
@@ -717,6 +900,7 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         if (ActiveVersion is null)
         {
+            StopWatcher();
             RefreshSummaryCounts();
             ApplyFilter();
             return;
@@ -739,6 +923,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             ErrorMessage = $"读取 {ContentFolders.GetFolderName(kind)} 失败：{ex.Message}";
         }
 
+        EnsureWatcher();
         RefreshSummaryCounts();
         ApplyFilter();
 
@@ -912,9 +1097,30 @@ public sealed partial class ContentViewModel : ViewModelBase
             return;
         }
 
-        var fileItems = _allItems.Where(i => !i.Pack.IsDirectory).ToList();
+        var allFileItems = _allItems.Where(i => !i.Pack.IsDirectory).ToList();
+        if (allFileItems.Count == 0)
+        {
+            return;
+        }
+
+        var onlyEnabled = OnlyUpdateEnabled;
+        var fileItems = allFileItems
+            .Where(i => ContentUpdateService.ShouldIncludeInUpdate(i.Pack, onlyEnabled))
+            .ToList();
+        var skippedDisabledCount = allFileItems.Count - fileItems.Count;
+
         if (fileItems.Count == 0)
         {
+            _hasCheckedUpdates = true;
+            RefreshSummaryCounts();
+            if (StatusFilter == ContentStatusFilter.Updatable)
+            {
+                ApplyFilter();
+            }
+
+            StatusMessage = onlyEnabled && skippedDisabledCount > 0
+                ? $"当前没有已启用的可检查项（已跳过 {skippedDisabledCount} 个已禁用项，取消勾选「仅更新已启用」可包含已禁用项）。"
+                : "当前没有可检查更新的条目。";
             return;
         }
 
@@ -955,7 +1161,9 @@ public sealed partial class ContentViewModel : ViewModelBase
                     ApplyFilter();
                 }
 
-                StatusMessage = "没有匹配到可用于自动更新的在线项目（可在各资源详情页中手动搜索）。";
+                StatusMessage = skippedDisabledCount > 0
+                    ? $"没有匹配到可用于自动更新的在线项目（已跳过 {skippedDisabledCount} 个已禁用项，可在各资源详情页中手动搜索）。"
+                    : "没有匹配到可用于自动更新的在线项目（可在各资源详情页中手动搜索）。";
                 return;
             }
 
@@ -1053,6 +1261,11 @@ public sealed partial class ContentViewModel : ViewModelBase
                 summaryParts.Add($"{errorCount} 个检查失败");
             }
 
+            if (skippedDisabledCount > 0)
+            {
+                summaryParts.Add($"已跳过 {skippedDisabledCount} 个已禁用项");
+            }
+
             StatusMessage = $"已按 {envLabel} 检查：{string.Join("，", summaryParts)}。";
         }
         catch (Exception ex)
@@ -1079,6 +1292,7 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         try
         {
+            using var _ = SuppressFileWatcher();
             IsUpdatingAny = true;
             item.IsUpdating = true;
             ErrorMessage = null;
@@ -1123,12 +1337,50 @@ public sealed partial class ContentViewModel : ViewModelBase
             return;
         }
 
-        var targets = _allItems.Where(i => i.HasUpdate && i.OnlineMatch is not null && i.UpdateCandidate is not null).ToList();
+        var targets = _allItems
+            .Where(i => i.HasUpdate
+                        && ContentUpdateService.ShouldIncludeInUpdate(i.Pack, OnlyUpdateEnabled)
+                        && i.OnlineMatch is not null
+                        && i.UpdateCandidate is not null)
+            .ToList();
         if (targets.Count == 0)
         {
             return;
         }
 
+        var skippedDisabledUpdatable = OnlyUpdateEnabled
+            ? _allItems.Count(i => i.HasUpdate && i.IsDisabled)
+            : 0;
+        var scopePrefix = OnlyUpdateEnabled ? "已启用" : "";
+        await UpdateTargetsAsync(targets, "确认批量更新", "全部更新", scopePrefix, skippedDisabledUpdatable);
+    }
+
+    [RelayCommand]
+    private async Task UpdateSelectedAsync()
+    {
+        if (ActiveVersion is null || IsUpdatingAny || IsCheckingUpdates)
+        {
+            return;
+        }
+
+        var targets = _selectedItems
+            .Where(i => i.HasUpdate && i.OnlineMatch is not null && i.UpdateCandidate is not null)
+            .ToList();
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        await UpdateTargetsAsync(targets, "确认更新所选", "更新所选", "所选", skippedDisabledUpdatable: 0);
+    }
+
+    private async Task UpdateTargetsAsync(
+        List<ContentListItemViewModel> targets,
+        string confirmTitle,
+        string confirmPrimaryText,
+        string scopePrefix,
+        int skippedDisabledUpdatable)
+    {
         var previewLines = targets.Take(8)
             .Select(i => $"• {i.DisplayName} → {i.UpdateCandidate!.VersionNumber}")
             .ToList();
@@ -1137,8 +1389,13 @@ public sealed partial class ContentViewModel : ViewModelBase
             previewLines.Add($"• 另有 {targets.Count - 8} 项…");
         }
 
-        var body = $"将以下 {targets.Count} 个资源更新至适配 {TargetEnvironmentLabel} 的版本：\n{string.Join("\n", previewLines)}";
-        if (!await _dialogs.ShowConfirmAsync("确认批量更新", body, "全部更新", "取消"))
+        var body = $"将以下 {targets.Count} 个{scopePrefix}资源更新至适配 {TargetEnvironmentLabel} 的版本：\n{string.Join("\n", previewLines)}";
+        if (skippedDisabledUpdatable > 0)
+        {
+            body += $"\n\n（已按「仅更新已启用」跳过 {skippedDisabledUpdatable} 个已禁用项）";
+        }
+
+        if (!await _dialogs.ShowConfirmAsync(confirmTitle, body, confirmPrimaryText, "取消"))
         {
             return;
         }
@@ -1151,6 +1408,7 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         try
         {
+            using var _ = SuppressFileWatcher();
             foreach (var item in targets)
             {
                 if (item.OnlineMatch is not { } match || item.UpdateCandidate is not { } candidate)
@@ -1222,9 +1480,8 @@ public sealed partial class ContentViewModel : ViewModelBase
     {
         _totalCount = _allItems.Count;
         _enabledCount = _allItems.Count(i => i.IsEnabled);
-        _toggleableEnabledCount = _allItems.Count(i => !i.Pack.IsDirectory && i.IsEnabled);
         _disabledCount = _allItems.Count(i => i.IsDisabled);
-        _updatableCount = _allItems.Count(i => i.HasUpdate);
+        _updatableCount = _allItems.Count(i => i.HasUpdate && ContentUpdateService.ShouldIncludeInUpdate(i.Pack, OnlyUpdateEnabled));
 
         OnPropertyChanged(nameof(AllFilterText));
         OnPropertyChanged(nameof(EnabledFilterText));
@@ -1232,8 +1489,6 @@ public sealed partial class ContentViewModel : ViewModelBase
         OnPropertyChanged(nameof(UpdatableFilterText));
         OnPropertyChanged(nameof(HasAvailableUpdates));
         OnPropertyChanged(nameof(UpdateAllButtonText));
-        OnPropertyChanged(nameof(CanEnableAll));
-        OnPropertyChanged(nameof(CanDisableAll));
         OnPropertyChanged(nameof(CanCheckUpdates));
     }
 
@@ -1243,6 +1498,10 @@ public sealed partial class ContentViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasSelection));
         OnPropertyChanged(nameof(CanEnableSelected));
         OnPropertyChanged(nameof(CanDisableSelected));
+        OnPropertyChanged(nameof(SelectedEnableCount));
+        OnPropertyChanged(nameof(SelectedDisableCount));
+        OnPropertyChanged(nameof(SelectedUpdatableCount));
+        OnPropertyChanged(nameof(CanUpdateSelected));
     }
 
     private void ApplyFilter()
@@ -1268,7 +1527,8 @@ public sealed partial class ContentViewModel : ViewModelBase
                     continue;
                 }
 
-                if (StatusFilter == ContentStatusFilter.Updatable && !item.HasUpdate)
+                if (StatusFilter == ContentStatusFilter.Updatable
+                    && (!item.HasUpdate || !ContentUpdateService.ShouldIncludeInUpdate(item.Pack, OnlyUpdateEnabled)))
                 {
                     continue;
                 }
@@ -1321,46 +1581,49 @@ public sealed partial class ContentViewModel : ViewModelBase
         var skipped = 0;
         var overwriteAll = false;
 
-        foreach (var source in accepted)
+        using (SuppressFileWatcher())
         {
-            try
+            foreach (var source in accepted)
             {
-                await _content.ImportAsync(Section.Kind, gameDirectory, source, overwriteAll);
-                imported++;
-            }
-            catch (IOException) when (!overwriteAll)
-            {
-                var name = (Section.Kind == ContentKind.Saves ? _content.TryResolveSaveZipFolderName(source) : null)
-                           ?? Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                var (confirmed, applyAll) = await _dialogs.ShowConfirmWithCheckBoxAsync(
-                    "目标已存在",
-                    $"“{name}”已经存在，要覆盖吗？",
-                    "对之后同名条目都执行覆盖",
-                    "覆盖",
-                    "跳过");
-
-                if (!confirmed)
-                {
-                    skipped++;
-                    continue;
-                }
-
-                overwriteAll = applyAll;
                 try
                 {
-                    await _content.ImportAsync(Section.Kind, gameDirectory, source, overwrite: true);
+                    await _content.ImportAsync(Section.Kind, gameDirectory, source, overwriteAll);
                     imported++;
+                }
+                catch (IOException) when (!overwriteAll)
+                {
+                    var name = (Section.Kind == ContentKind.Saves ? _content.TryResolveSaveZipFolderName(source) : null)
+                               ?? Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    var (confirmed, applyAll) = await _dialogs.ShowConfirmWithCheckBoxAsync(
+                        "目标已存在",
+                        $"“{name}”已经存在，要覆盖吗？",
+                        "对之后同名条目都执行覆盖",
+                        "覆盖",
+                        "跳过");
+
+                    if (!confirmed)
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    overwriteAll = applyAll;
+                    try
+                    {
+                        await _content.ImportAsync(Section.Kind, gameDirectory, source, overwrite: true);
+                        imported++;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "覆盖导入失败: {Path}", source);
+                        ErrorMessage = ex.Message;
+                    }
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "覆盖导入失败: {Path}", source);
+                    _logger.LogError(ex, "导入内容失败: {Path}", source);
                     ErrorMessage = ex.Message;
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "导入内容失败: {Path}", source);
-                ErrorMessage = ex.Message;
             }
         }
 
@@ -1384,6 +1647,7 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         try
         {
+            using var _ = SuppressFileWatcher();
             ErrorMessage = null;
             var updated = _content.SetEnabled(Section.Kind, EffectiveGameDirectory, item.Pack, !item.IsEnabled);
             item.Update(updated);
@@ -1392,7 +1656,8 @@ public sealed partial class ContentViewModel : ViewModelBase
                 : $"已启用 {item.DisplayName}";
 
             if ((StatusFilter == ContentStatusFilter.Enabled && updated.IsDisabled)
-                || (StatusFilter == ContentStatusFilter.Disabled && updated.IsEnabled))
+                || (StatusFilter == ContentStatusFilter.Disabled && updated.IsEnabled)
+                || (StatusFilter == ContentStatusFilter.Updatable && OnlyUpdateEnabled && updated.IsDisabled))
             {
                 Items.Remove(item);
                 _selectedItems.Remove(item);
@@ -1417,14 +1682,6 @@ public sealed partial class ContentViewModel : ViewModelBase
     private void DisableSelected() =>
         SetEnabledBatch(_selectedItems.Where(i => i.CanToggle).ToList(), enabled: false);
 
-    [RelayCommand]
-    private void EnableAll() =>
-        SetEnabledBatch(_allItems.Where(i => i.CanToggle && i.IsDisabled).ToList(), enabled: true);
-
-    [RelayCommand]
-    private void DisableAll() =>
-        SetEnabledBatch(_allItems.Where(i => i.CanToggle && i.IsEnabled).ToList(), enabled: false);
-
     private void SetEnabledBatch(IReadOnlyList<ContentListItemViewModel> targets, bool enabled)
     {
         if (ActiveVersion is null || !CanToggleEnabled || targets.Count == 0)
@@ -1439,23 +1696,26 @@ public sealed partial class ContentViewModel : ViewModelBase
         var changed = 0;
         var errors = new List<string>();
 
-        foreach (var item in targets)
+        using (SuppressFileWatcher())
         {
-            if (!item.CanToggle || item.IsEnabled == enabled)
+            foreach (var item in targets)
             {
-                continue;
-            }
+                if (!item.CanToggle || item.IsEnabled == enabled)
+                {
+                    continue;
+                }
 
-            try
-            {
-                var updated = _content.SetEnabled(Section.Kind, gameDirectory, item.Pack, enabled);
-                item.Update(updated);
-                changed++;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "批量切换启用状态失败: {Path}", item.Pack.FullPath);
-                errors.Add($"{item.DisplayName}：{ex.Message}");
+                try
+                {
+                    var updated = _content.SetEnabled(Section.Kind, gameDirectory, item.Pack, enabled);
+                    item.Update(updated);
+                    changed++;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "批量切换启用状态失败: {Path}", item.Pack.FullPath);
+                    errors.Add($"{item.DisplayName}：{ex.Message}");
+                }
             }
         }
 
@@ -1491,6 +1751,78 @@ public sealed partial class ContentViewModel : ViewModelBase
         if (!string.IsNullOrEmpty(ContentDirectory))
         {
             _content.OpenDirectory(ContentDirectory, createIfMissing: true);
+            EnsureWatcher();
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteSelectedAsync()
+    {
+        if (ActiveVersion is null || _selectedItems.Count == 0)
+        {
+            return;
+        }
+
+        var targets = _selectedItems.ToList();
+        var previewLines = targets.Take(8)
+            .Select(i => $"• {i.DisplayName}")
+            .ToList();
+        if (targets.Count > 8)
+        {
+            previewLines.Add($"• 另有 {targets.Count - 8} 项…");
+        }
+
+        var body = Section.Kind == ContentKind.Saves
+            ? $"确定要永久删除以下 {targets.Count} 个存档吗？删除后无法恢复：\n{string.Join("\n", previewLines)}"
+            : $"确定要删除以下 {targets.Count} 项吗？\n{string.Join("\n", previewLines)}";
+
+        if (!await _dialogs.ShowConfirmAsync("确认批量删除", body, "删除", "取消"))
+        {
+            return;
+        }
+
+        ErrorMessage = null;
+        StatusMessage = null;
+
+        var gameDirectory = EffectiveGameDirectory;
+        var deleted = 0;
+        var errors = new List<string>();
+
+        using (SuppressFileWatcher())
+        {
+            foreach (var item in targets)
+            {
+                try
+                {
+                    _content.Delete(Section.Kind, gameDirectory, item.Pack);
+                    _allItems.Remove(item);
+                    Items.Remove(item);
+                    _selectedItems.Remove(item);
+                    deleted++;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "批量删除内容失败: {Path}", item.Pack.FullPath);
+                    errors.Add($"{item.DisplayName}：{ex.Message}");
+                }
+            }
+        }
+
+        HasItems = Items.Count > 0;
+        RefreshSummaryCounts();
+        NotifySelectionChanged();
+
+        if (deleted > 0)
+        {
+            StatusMessage = $"已删除 {deleted} 项。";
+        }
+
+        if (errors.Count > 0)
+        {
+            var preview = string.Join("\n", errors.Take(3));
+            ErrorMessage = errors.Count > 3
+                ? $"{preview}\n另有 {errors.Count - 3} 项失败。"
+                : preview;
         }
     }
 
@@ -1513,6 +1845,7 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         try
         {
+            using var _ = SuppressFileWatcher();
             _content.Delete(Section.Kind, EffectiveGameDirectory, item.Pack);
             _allItems.Remove(item);
             Items.Remove(item);

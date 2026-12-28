@@ -18,6 +18,9 @@
         Drop="Page_Drop"
         Padding="24,16,24,0"
         RowSpacing="12">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Invoked="RefreshAccelerator_Invoked" Key="F5" />
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -111,7 +114,6 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
                         <TextBox
@@ -145,17 +147,12 @@
                             Command="{x:Bind ViewModel.OpenFolderCommand}"
                             Content="打开文件夹"
                             IsEnabled="{x:Bind ViewModel.HasActiveVersion, Mode=OneWay}" />
-
-                        <Button
-                            Grid.Column="5"
-                            Command="{x:Bind ViewModel.LoadCommand}"
-                            Content="刷新"
-                            IsEnabled="{x:Bind ViewModel.HasActiveVersion, Mode=OneWay}" />
                     </Grid>
 
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
@@ -183,6 +180,17 @@
                                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                 Text="{x:Bind ViewModel.EnrichHint, Mode=OneWay}" />
                         </StackPanel>
+
+                        <CheckBox
+                            Grid.Column="2"
+                            MinWidth="0"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="仅更新已启用"
+                            Content="仅更新已启用"
+                            IsChecked="{x:Bind ViewModel.OnlyUpdateEnabled, Mode=TwoWay}"
+                            IsEnabled="{x:Bind ViewModel.CanChangeUpdateScope, Mode=OneWay}"
+                            ToolTipService.ToolTip="勾选后，检查更新、可更新列表与「全部更新」仅包含已启用项；取消勾选则包含已禁用项"
+                            Visibility="{x:Bind ViewModel.CanToggleEnabled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                     </Grid>
 
                     <Grid
@@ -232,14 +240,6 @@
                                     Content="{x:Bind ViewModel.UpdateAllButtonText, Mode=OneWay}"
                                     Style="{StaticResource AccentButtonStyle}"
                                     Visibility="{x:Bind ViewModel.HasAvailableUpdates, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                <Button
-                                    Command="{x:Bind ViewModel.EnableAllCommand}"
-                                    Content="全部启用"
-                                    IsEnabled="{x:Bind ViewModel.CanEnableAll, Mode=OneWay}" />
-                                <Button
-                                    Command="{x:Bind ViewModel.DisableAllCommand}"
-                                    Content="全部禁用"
-                                    IsEnabled="{x:Bind ViewModel.CanDisableAll, Mode=OneWay}" />
                             </StackPanel>
                         </StackPanel>
                     </Grid>
@@ -283,6 +283,9 @@
                             ColumnSpacing="12"
                             DoubleTapped="ItemRow_DoubleTapped"
                             Padding="0,8">
+                            <Grid.ContextFlyout>
+                                <MenuFlyout Opening="ItemContextFlyout_Opening" />
+                            </Grid.ContextFlyout>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -405,12 +408,12 @@
                                     TextTrimming="CharacterEllipsis" />
                             </StackPanel>
 
-                            <!-- 操作按钮：更新、启用/禁用、详情与更多菜单 -->
+                            <!-- 操作按钮：更新、启用/禁用、详情（更多操作通过右键菜单触发） -->
                             <StackPanel
                                 Grid.Column="2"
                                 VerticalAlignment="Center"
                                 Orientation="Horizontal"
-                                Spacing="8">
+                                Spacing="6">
                                 <ProgressRing
                                     Width="16"
                                     Height="16"
@@ -423,26 +426,23 @@
                                     Style="{StaticResource AccentButtonStyle}"
                                     Visibility="{x:Bind HasUpdate, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                                 <Button
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    AutomationProperties.Name="{x:Bind ToggleButtonText, Mode=OneWay}"
                                     Click="TogglePackEnabled_Click"
-                                    Content="{x:Bind ToggleButtonText, Mode=OneWay}"
-                                    Visibility="{x:Bind CanToggle, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                <Button Click="Details_Click" Content="详情" />
+                                    ToolTipService.ToolTip="{x:Bind ToggleButtonText, Mode=OneWay}"
+                                    Visibility="{x:Bind CanToggle, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                    <FontIcon FontSize="14" Glyph="{x:Bind ToggleButtonGlyph, Mode=OneWay}" />
+                                </Button>
                                 <Button
                                     Width="32"
                                     Height="32"
                                     Padding="0"
-                                    AutomationProperties.Name="更多操作"
-                                    ToolTipService.ToolTip="更多操作">
-                                    <FontIcon FontSize="14" Glyph="&#xE712;" />
-                                    <Button.Flyout>
-                                        <MenuFlyout>
-                                            <MenuFlyoutItem Click="Details_Click" Text="查看详情" />
-                                            <MenuFlyoutItem Click="Reveal_Click" Text="在资源管理器中定位" />
-                                            <MenuFlyoutItem Click="CopyFileName_Click" Text="复制完整文件名" />
-                                            <MenuFlyoutSeparator />
-                                            <MenuFlyoutItem Click="Delete_Click" Text="删除" />
-                                        </MenuFlyout>
-                                    </Button.Flyout>
+                                    AutomationProperties.Name="查看详情"
+                                    Click="Details_Click"
+                                    ToolTipService.ToolTip="查看详情">
+                                    <FontIcon FontSize="14" Glyph="&#xE946;" />
                                 </Button>
                             </StackPanel>
                         </Grid>

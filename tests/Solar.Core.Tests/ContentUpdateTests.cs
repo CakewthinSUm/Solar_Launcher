@@ -252,6 +252,22 @@ public sealed class ContentUpdateTests : IDisposable
         Assert.Single(Directory.GetFiles(modsDir));
     }
 
+    [Fact]
+    public void ShouldIncludeInUpdateFiltersDisabledWhenOnlyEnabledIsTrue()
+    {
+        var enabledMod = new ContentPack("sodium.jar", @"C:\mods\sodium.jar", IsDirectory: false, 100, DateTimeOffset.UtcNow);
+        var disabledMod = new ContentPack("iris.jar.disabled", @"C:\mods\iris.jar.disabled", IsDirectory: false, 100, DateTimeOffset.UtcNow);
+        var folderPack = new ContentPack("unpacked", @"C:\resourcepacks\unpacked", IsDirectory: true, 0, DateTimeOffset.UtcNow);
+
+        Assert.True(ContentUpdateService.ShouldIncludeInUpdate(enabledMod, onlyEnabled: true));
+        Assert.False(ContentUpdateService.ShouldIncludeInUpdate(disabledMod, onlyEnabled: true));
+        Assert.False(ContentUpdateService.ShouldIncludeInUpdate(folderPack, onlyEnabled: true));
+
+        Assert.True(ContentUpdateService.ShouldIncludeInUpdate(enabledMod, onlyEnabled: false));
+        Assert.True(ContentUpdateService.ShouldIncludeInUpdate(disabledMod, onlyEnabled: false));
+        Assert.False(ContentUpdateService.ShouldIncludeInUpdate(folderPack, onlyEnabled: false));
+    }
+
     private static ModProject SampleProject(ModProjectType type) => new()
     {
         Source = ModSource.Modrinth,
