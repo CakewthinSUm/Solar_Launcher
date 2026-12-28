@@ -211,7 +211,7 @@ public sealed partial class HomePage : PageBase
     }
 
     private void StatusInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args) =>
-        ViewModel.StatusMessage = null;
+        ViewModel.DismissStatusMessage();
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

@@ -84,6 +84,8 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     private const int MaxQuickCards = 4;
 
+    private static readonly TimeSpan LaunchStatusAutoDismissDelay = TimeSpan.FromSeconds(5);
+
     private readonly IVersionRepository _versions;
     private readonly IMinecraftFolderService _folders;
     private readonly IJavaDetector _javaDetector;
@@ -100,6 +102,7 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     private CancellationTokenSource? _launchCts;
     private CancellationTokenSource? _autoCollapseCts;
+    private CancellationTokenSource? _statusAutoDismissCts;
     private LaunchProgressTracker? _tracker;
     private long _lastUiSyncTimestamp;
     private long _launchStartedTimestamp;
@@ -896,6 +899,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         }
 
         _autoCollapseCts?.Cancel();
+        CancelStatusAutoDismiss();
 
         var tracker = new LaunchProgressTracker(instance);
         _tracker = tracker;
@@ -981,7 +985,9 @@ public sealed partial class HomeViewModel : ViewModelBase
 
             tracker.Complete();
             SyncLaunchState(force: true);
-            StatusMessage = $"已启动“{instance.Name}”";
+            var statusMessage = $"已启动“{instance.Name}”";
+            StatusMessage = statusMessage;
+            ScheduleStatusAutoDismiss(statusMessage, LaunchStatusAutoDismissDelay);
 
             // 成功态停留一会儿再缩回按钮
             ScheduleAutoCollapse(tracker, TimeSpan.FromSeconds(2.5));
@@ -1070,6 +1076,7 @@ public sealed partial class HomeViewModel : ViewModelBase
             var path = await _processCoordinator.ExportCrashReportInteractiveAsync(analysis);
             if (!string.IsNullOrWhiteSpace(path))
             {
+                CancelStatusAutoDismiss();
                 StatusMessage = $"已导出崩溃日志包：{path}";
             }
         }
@@ -1136,6 +1143,12 @@ public sealed partial class HomeViewModel : ViewModelBase
 
         _autoCollapseCts?.Cancel();
         IsLaunchCardOpen = false;
+    }
+
+    public void DismissStatusMessage()
+    {
+        CancelStatusAutoDismiss();
+        StatusMessage = null;
     }
 
     [RelayCommand]
@@ -1397,6 +1410,54 @@ public sealed partial class HomeViewModel : ViewModelBase
         if (tracker.Outcome is LaunchOutcome.Succeeded or LaunchOutcome.Canceled)
         {
             IsLaunchCardOpen = false;
+        }
+    }
+
+    private void ScheduleStatusAutoDismiss(string expectedMessage, TimeSpan delay)
+    {
+        CancelStatusAutoDismiss();
+
+        var cts = new CancellationTokenSource();
+        _statusAutoDismissCts = cts;
+        _ = DismissStatusAfterDelayAsync(expectedMessage, delay, cts);
+    }
+
+    private void CancelStatusAutoDismiss()
+    {
+        var cts = _statusAutoDismissCts;
+        _statusAutoDismissCts = null;
+        cts?.Cancel();
+    }
+
+    private async Task DismissStatusAfterDelayAsync(
+        string expectedMessage,
+        TimeSpan delay,
+        CancellationTokenSource cts)
+    {
+        var shouldDismiss = false;
+        try
+        {
+            await Task.Delay(delay, cts.Token);
+            shouldDismiss = ReferenceEquals(_statusAutoDismissCts, cts)
+                            && !cts.IsCancellationRequested;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(_statusAutoDismissCts, cts))
+            {
+                _statusAutoDismissCts = null;
+            }
+
+            cts.Dispose();
+        }
+
+        if (shouldDismiss && string.Equals(StatusMessage, expectedMessage, StringComparison.Ordinal))
+        {
+            StatusMessage = null;
         }
     }
 }
