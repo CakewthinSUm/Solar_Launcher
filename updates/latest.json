@@ -1,30 +1,30 @@
 {
-  "schemaVersion": 2,
-  "updatedAt": "2026-12-28T14:25:48.8656368+00:00",
-  "channels": {
-    "stable": null,
-    "prerelease": {
-      "version": "0.3.3-beta",
-      "tag": "v0.3.3-beta",
-      "title": "v0.3.3-beta",
-      "prerelease": true,
-      "publishedAt": "2026-12-28T14:25:48.8401177+00:00",
-      "notes": "## 更新内容\n\n- **模组更新默认仅更新已启用项**：管理页新增默认勾选的「仅更新已启用」筛选，联动「检查更新」、「可更新」筛选计数与「全部更新」目标及确认弹窗（#67）\n- **管理页列表图标与右键菜单优化**：将行内「禁用 / 启用」和「详情」按钮改为 Fluent 风格图标按钮，移除行尾三点按钮并新增动态单选/多选右键菜单（支持启停、更新、查看详情、资源管理器定位、复制文件名与批量删除）（#67）\n- **精简工具栏与目录自动刷新**：移除工具栏中的「全部启用」「全部禁用」「刷新」按钮，接入防抖 `FileSystemWatcher` 自动监听目录文件变动并刷新列表，同时保留 `F5` 快捷键手动刷新（#67）\n- **主页启动成功提示框自动关闭**：游戏启动成功后的绿色「已启动」提示框将在 5 秒后自动消失，并在重新启动、导出崩溃日志包或手动关闭时安全取消旧计时器（#66）\n\n## 下载\n\n- **x64**：`SolarLauncher-0.3.3-beta-win-x64-singlefile.exe`\n- **ARM64**：`SolarLauncher-0.3.3-beta-win-arm64-singlefile.exe`\n- **静态更新清单**：`latest.json`\n- **SHA-256 校验**：`SHA256SUMS.txt`\n\n单文件、自包含，下载后直接运行（可自由重命名）。",
-      "releaseUrl": "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.3-beta",
-      "assets": {
-        "win-x64-singlefile": {
-          "name": "SolarLauncher-0.3.3-beta-win-x64-singlefile.exe",
-          "url": "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.3-beta/SolarLauncher-0.3.3-beta-win-x64-singlefile.exe",
-          "sha256": "0fde2994bd4206ee3d5a693ddd42d79d16016ed8d64e6b2cbb3a6b41407926cc",
-          "size": 69161548
-        },
-        "win-arm64-singlefile": {
-          "name": "SolarLauncher-0.3.3-beta-win-arm64-singlefile.exe",
-          "url": "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.3-beta/SolarLauncher-0.3.3-beta-win-arm64-singlefile.exe",
-          "sha256": "d4d2e408db64b73553525bb1019a20dcc2b29e1b452e685c2ad5f596bb2d6edc",
-          "size": 66903763
-        }
-      }
-    }
-  }
+    "schemaVersion":  2,
+    "updatedAt":  "2026-12-29T15:34:23.7476246+00:00",
+    "channels":  {
+                     "stable":  null,
+                     "prerelease":  {
+                                        "version":  "0.3.4-beta",
+                                        "tag":  "v0.3.4-beta",
+                                        "title":  "v0.3.4-beta",
+                                        "prerelease":  true,
+                                        "publishedAt":  "2026-12-29T15:34:23.5947612+00:00",
+                                        "notes":  "## 更新内容\n\n- **内置本地 MCP 服务**：新增纯 .NET 8 本地 Streamable HTTP MCP 服务端（`http://127.0.0.1:\u003cport\u003e/mcp`，默认关闭），支持外部 AI Agent 在本地安全地进行 Minecraft 崩溃诊断与实例管理；内置 `Host`/`Origin` 校验、DPAPI 加密持久化随机 Bearer Token 以及 `只读诊断 / 调试与调优 / 完全控制` 三档权限控制（#69）\n- **丰富的 MCP 工具、资源与排障剧本**：覆盖启动与实时/离线日志分析（`dry_run_launch`、`launch_game`、`get_game_logs`、`analyze_crash` 等）、Mod/资源包/整合包搜索安装更新与批量开关、游戏版本与加载器管理、带自动备份与回滚的配置文件沙箱读写，以及 `solar://` 资源与崩溃排障/二分排查/实例优化 Prompt（#69）\n- **设置页 MCP 服务管理与审计**：在「设置」页新增「MCP 服务」分组卡片，支持一键开关服务、查看/复制地址与随机 Bearer Token（含显示隐藏与重置）、配置端口与权限级别、一键复制客户端配置 JSON，以及查看「最近 MCP 调用记录」审计列表（#69）\n\n## 下载\n\n- **x64**：`SolarLauncher-0.3.4-beta-win-x64-singlefile.exe`\n- **ARM64**：`SolarLauncher-0.3.4-beta-win-arm64-singlefile.exe`\n- **静态更新清单**：`latest.json`\n- **SHA-256 校验**：`SHA256SUMS.txt`\n\n单文件、自包含，下载后直接运行（可自由重命名）。",
+                                        "releaseUrl":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.4-beta",
+                                        "assets":  {
+                                                       "win-x64-singlefile":  {
+                                                                                  "name":  "SolarLauncher-0.3.4-beta-win-x64-singlefile.exe",
+                                                                                  "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.4-beta/SolarLauncher-0.3.4-beta-win-x64-singlefile.exe",
+                                                                                  "sha256":  "c3014006b42b3bfb0c09f1562bef42eb2b0a6d8cbc0aace6d94262dee5737f82",
+                                                                                  "size":  69312762
+                                                                              },
+                                                       "win-arm64-singlefile":  {
+                                                                                    "name":  "SolarLauncher-0.3.4-beta-win-arm64-singlefile.exe",
+                                                                                    "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.4-beta/SolarLauncher-0.3.4-beta-win-arm64-singlefile.exe",
+                                                                                    "sha256":  "6f3543618a3624b491bfe5abbfcdcae986bf8fd0686cff090a7f48e0b0585636",
+                                                                                    "size":  67054949
+                                                                                }
+                                                   }
+                                    }
+                 }
 }
