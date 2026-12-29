@@ -138,6 +138,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         ModCache modCache,
         ModHttp modHttp,
         AppUpdateCoordinator updates,
+        McpHostCoordinator mcp,
         ILogger<SettingsViewModel> logger)
     {
         _settings = settings;
@@ -150,6 +151,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         _modCache = modCache;
         _modHttp = modHttp;
         Updates = updates;
+        Mcp = mcp;
         _logger = logger;
 
         RebuildJavaLists([]);
@@ -164,6 +166,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
     public bool HasDetectedJavas => DetectedJavaItems.Count > 0;
 
     public AppUpdateCoordinator Updates { get; }
+
+    public McpHostCoordinator Mcp { get; }
 
     public string DataRoot => _paths.Root;
 
@@ -386,6 +390,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         var activeFolder = _folders.GetActiveFolder();
         _settings.Current.MinecraftDirectory = string.IsNullOrEmpty(activeFolder.Path) ? null : activeFolder.Path;
         LoadFromSettings();
+        Mcp.SyncFromSettings();
         RefreshMemoryInfo();
         await DetectJavaAsync();
     }

@@ -31,6 +31,38 @@ public enum LaunchStage
 /// </summary>
 public sealed record LaunchStageChanged(LaunchStage Stage, string Message, double Ratio = 0);
 
+/// <summary>启动选项：控制是否阻塞等待游戏窗口以及等待超时。</summary>
+public sealed record LaunchOptions(
+    bool WaitForWindow = true,
+    TimeSpan? WindowTimeout = null);
+
+/// <summary>启动预检（Dry-Run）结果，不含任何真实访问令牌。</summary>
+public sealed record LaunchDryRunResult
+{
+    public required string VersionId { get; init; }
+    public required string VersionName { get; init; }
+    public required string MinecraftVersion { get; init; }
+    public required string LoaderDisplay { get; init; }
+    public required string GameDirectory { get; init; }
+    public required string NativesDirectory { get; init; }
+    public required string AssetsDirectory { get; init; }
+    public required int MaxMemoryMb { get; init; }
+    public string? SelectedJavaPath { get; init; }
+    public string? SelectedJavaVersion { get; init; }
+    public int? SelectedJavaMajor { get; init; }
+    public string? RequiredJavaDescription { get; init; }
+    public bool JavaSatisfiesRequirement { get; init; }
+    public bool HasActiveAccount { get; init; }
+    public string? ActiveAccountName { get; init; }
+    public bool VersionJsonExists { get; init; }
+    public bool ClientJarExists { get; init; }
+    public IReadOnlyList<string> JvmArguments { get; init; } = [];
+    public IReadOnlyList<string> GameArguments { get; init; } = [];
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+    public IReadOnlyList<string> Errors { get; init; } = [];
+    public bool CanLaunch => Errors.Count == 0;
+}
+
 public interface IGameLaunchService
 {
     /// <summary>完整流程：解析版本 → 选 Java → 补齐文件 → 启动并托管进程。</summary>
@@ -39,6 +71,15 @@ public interface IGameLaunchService
         IProgress<DownloadProgress>? downloadProgress = null,
         IProgress<LaunchStageChanged>? stageProgress = null,
         CancellationToken ct = default);
+
+    /// <summary>带启动选项的完整流程：支持非阻塞启动或自定义等待窗口超时。</summary>
+    Task<GameProcessSession> LaunchSessionAsync(
+        GameVersion instance,
+        LaunchOptions? options,
+        IProgress<DownloadProgress>? downloadProgress = null,
+        IProgress<LaunchStageChanged>? stageProgress = null,
+        CancellationToken ct = default) =>
+        LaunchSessionAsync(instance, downloadProgress, stageProgress, ct);
 
     /// <summary>完整流程：解析版本 → 选 Java → 补齐文件 → 启动进程。</summary>
     Task<Process> LaunchAsync(
@@ -52,6 +93,11 @@ public interface IGameLaunchService
         GameVersion instance,
         IProgress<DownloadProgress>? downloadProgress = null,
         IProgress<LaunchStageChanged>? stageProgress = null,
+        CancellationToken ct = default);
+
+    /// <summary>仅做启动预检与脱敏命令行构建，不下载文件、不拉起进程。</summary>
+    Task<LaunchDryRunResult> DryRunAsync(
+        GameVersion instance,
         CancellationToken ct = default);
 }
 
@@ -87,12 +133,22 @@ public sealed class GameLaunchService(
         return session.Process;
     }
 
+    public Task<GameProcessSession> LaunchSessionAsync(
+        GameVersion instance,
+        IProgress<DownloadProgress>? downloadProgress = null,
+        IProgress<LaunchStageChanged>? stageProgress = null,
+        CancellationToken ct = default) =>
+        LaunchSessionAsync(instance, options: null, downloadProgress, stageProgress, ct);
+
     public async Task<GameProcessSession> LaunchSessionAsync(
         GameVersion instance,
+        LaunchOptions? options,
         IProgress<DownloadProgress>? downloadProgress = null,
         IProgress<LaunchStageChanged>? stageProgress = null,
         CancellationToken ct = default)
     {
+        var effectiveOptions = options ?? new LaunchOptions();
+
         // 预检与 PCL 一致：路径里的特殊字符会让参数解析出错，必须在启动前拦住
         Precheck(instance);
 
@@ -113,12 +169,20 @@ public sealed class GameLaunchService(
 
         var session = processManager.StartSession(context);
 
+        if (!effectiveOptions.WaitForWindow)
+        {
+            // 非阻塞模式：后台继续观察窗口并更新会话状态，调用方立刻拿到 session_id / pid
+            _ = MonitorDetachedStartupAsync(instance, session, effectiveOptions.WindowTimeout);
+            return session;
+        }
+
         try
         {
             // 进程起来不等于启动成功：Java 参数错误、缺库、加载器崩溃都会让进程很快退出。
             // 等到窗口真的出现再报成功，失败时把日志尾部带出来，用户不用自己翻日志。
             stageProgress?.Report(new LaunchStageChanged(LaunchStage.WaitingForWindow, "正在等待游戏窗口…"));
-            await WaitForGameWindowAsync(session, stageProgress, ct).ConfigureAwait(false);
+            await WaitForGameWindowAsync(session, stageProgress, effectiveOptions.WindowTimeout, ct)
+                .ConfigureAwait(false);
 
             processManager.MarkRunning(session);
             instance.LastPlayedAt = DateTimeOffset.Now;
@@ -140,6 +204,202 @@ public sealed class GameLaunchService(
             var analysis = await processManager.FailStartupAsync(session, summary).ConfigureAwait(false);
             throw new GameLaunchException(summary, details, analysis, session.LogPath, ex);
         }
+    }
+
+    private async Task MonitorDetachedStartupAsync(
+        GameVersion instance,
+        GameProcessSession session,
+        TimeSpan? timeout)
+    {
+        try
+        {
+            await WaitForGameWindowAsync(session, stageProgress: null, timeout, CancellationToken.None)
+                .ConfigureAwait(false);
+            processManager.MarkRunning(session);
+            instance.LastPlayedAt = DateTimeOffset.Now;
+            await versionRepository.SaveSettingsAsync(instance, CancellationToken.None).ConfigureAwait(false);
+            logger.LogInformation("版本 {Version} 已启动（异步观察），pid={Pid}", instance.Name, session.ProcessId);
+        }
+        catch (Exception ex)
+        {
+            var summary = (ex as LaunchException)?.Summary ?? ex.Message;
+            logger.LogWarning(ex, "版本 {Version} 后台启动观察失败: {Summary}", instance.Name, summary);
+            try
+            {
+                await processManager.FailStartupAsync(session, summary).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    public async Task<LaunchDryRunResult> DryRunAsync(GameVersion instance, CancellationToken ct = default)
+    {
+        var warnings = new List<string>();
+        var errors = new List<string>();
+
+        var gameDirectory = paths.ResolveGameDirectory(instance.Id, instance.VersionIsolation);
+        var versionDirectory = paths.GetVersionDirectory(instance.Id);
+        var nativesDirectory = paths.GetNativesDirectory(instance.Id);
+        var assetsDirectory = paths.Assets;
+
+        if (string.IsNullOrWhiteSpace(instance.MinecraftVersion))
+        {
+            errors.Add($"版本「{instance.Name}」没有设置 Minecraft 版本。");
+        }
+
+        foreach (var path in new[] { gameDirectory, versionDirectory })
+        {
+            if (path.Contains('!') || path.Contains(';'))
+            {
+                errors.Add($"游戏路径中不能包含 ! 或 ;（{path}）。");
+            }
+        }
+
+        var activeAccountId = accountStore.ActiveAccountId;
+        var activeAccount = string.IsNullOrWhiteSpace(activeAccountId)
+            ? null
+            : await accountStore.GetAsync(activeAccountId, ct).ConfigureAwait(false);
+        if (activeAccount is null)
+        {
+            warnings.Add("当前未登录账户，正式启动前需先在「账户」页登录微软账户。");
+        }
+
+        var locator = new GameFileLocator(paths);
+        var versionJsonExists = locator.FindVersionJson(instance.Id) is not null;
+        var clientJarExists = locator.FindVersionJar(instance.Id) is not null
+                              || locator.FindVersionJar(instance.MinecraftVersion) is not null;
+        if (!versionJsonExists)
+        {
+            warnings.Add($"未找到本地版本 JSON（versions/{instance.Id}/{instance.Id}.json），首次启动会尝试从清单补全。");
+        }
+
+        if (!clientJarExists)
+        {
+            warnings.Add("未找到本地客户端 jar，启动或修复文件时会自动下载。");
+        }
+
+        ResolvedVersion? resolved = null;
+        try
+        {
+            resolved = await resolver.ResolveAsync(instance.Id, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            errors.Add($"解析版本元数据失败：{ex.Message}");
+        }
+
+        JavaRequirement? requirement = resolved is not null ? JavaRequirements.For(instance, resolved) : null;
+        JavaRuntime? selectedJava = null;
+        var javaSatisfies = false;
+
+        try
+        {
+            var explicitPath = string.Equals(instance.JavaPath, JavaSelectionValues.Auto, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : !string.IsNullOrWhiteSpace(instance.JavaPath)
+                    ? instance.JavaPath
+                    : settings.Current.JavaPath;
+
+            if (!string.IsNullOrWhiteSpace(explicitPath) && (File.Exists(explicitPath) || Directory.Exists(explicitPath)))
+            {
+                selectedJava = await ProbeExplicitJavaAsync(explicitPath, requirement?.MinMajor, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                var runtimes = await javaDetector.DetectAsync(ct).ConfigureAwait(false);
+                selectedJava = requirement is not null && runtimes.Count > 0
+                    ? javaDetector.Select(runtimes, requirement) ?? runtimes[0]
+                    : runtimes.FirstOrDefault();
+            }
+
+            if (selectedJava is null)
+            {
+                if (settings.Current.AutoDownloadJava)
+                {
+                    warnings.Add($"本机未检测到满足 {requirement?.Describe() ?? "要求"} 的 Java，但已开启自动下载，启动时会自动补齐。");
+                }
+                else
+                {
+                    errors.Add($"本机未检测到可用 Java（需要 {requirement?.Describe() ?? "Java"}），且未开启自动下载。");
+                }
+            }
+            else if (requirement is not null)
+            {
+                javaSatisfies = requirement.IsSatisfiedBy(selectedJava);
+                if (!javaSatisfies)
+                {
+                    warnings.Add($"当前选中的 {selectedJava} 不满足版本要求（{requirement.Describe()}），可能导致启动崩溃。");
+                }
+            }
+            else
+            {
+                javaSatisfies = true;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            warnings.Add($"探测 Java 时出现异常：{ex.Message}");
+        }
+
+        IReadOnlyList<string> jvmArgs = [];
+        IReadOnlyList<string> gameArgs = [];
+        var maxMemoryMb = instance.MaxMemoryMb ?? settings.Current.MaxMemoryMb;
+
+        if (resolved is not null)
+        {
+            try
+            {
+                var dummyAccount = new AccountSession(
+                    activeAccount?.Username ?? "Player",
+                    activeAccount?.Uuid ?? "00000000000000000000000000000000",
+                    "[REDACTED]",
+                    activeAccount?.Xuid ?? "",
+                    "msa");
+                var logConfig = GetLogConfigPath(resolved);
+                var ctx = contextFactory.Create(
+                    instance,
+                    resolved,
+                    selectedJava?.Path ?? "java",
+                    dummyAccount,
+                    logConfig,
+                    selectedJava?.MajorVersion ?? requirement?.MinMajor ?? 21);
+                maxMemoryMb = ctx.MaxMemoryMb;
+                var builder = new ArgumentBuilder();
+                jvmArgs = builder.BuildJvmArguments(ctx).Select(a => CrashDataRedactor.Redact(a)).ToList();
+                gameArgs = builder.BuildGameArguments(ctx).Select(a => CrashDataRedactor.Redact(a)).ToList();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                errors.Add($"构建启动参数失败：{ex.Message}");
+            }
+        }
+
+        return new LaunchDryRunResult
+        {
+            VersionId = instance.Id,
+            VersionName = instance.Name,
+            MinecraftVersion = instance.MinecraftVersion,
+            LoaderDisplay = instance.DisplayLoader,
+            GameDirectory = gameDirectory,
+            NativesDirectory = nativesDirectory,
+            AssetsDirectory = assetsDirectory,
+            MaxMemoryMb = maxMemoryMb,
+            SelectedJavaPath = selectedJava?.Path,
+            SelectedJavaVersion = selectedJava?.Version,
+            SelectedJavaMajor = selectedJava?.MajorVersion,
+            RequiredJavaDescription = requirement?.Describe(),
+            JavaSatisfiesRequirement = javaSatisfies,
+            HasActiveAccount = activeAccount is not null,
+            ActiveAccountName = activeAccount?.Username,
+            VersionJsonExists = versionJsonExists,
+            ClientJarExists = clientJarExists,
+            JvmArguments = jvmArgs,
+            GameArguments = gameArgs,
+            Warnings = warnings,
+            Errors = errors,
+        };
     }
 
     /// <summary>
@@ -250,11 +510,13 @@ public sealed class GameLaunchService(
     private async Task WaitForGameWindowAsync(
         GameProcessSession session,
         IProgress<LaunchStageChanged>? stageProgress,
+        TimeSpan? timeout,
         CancellationToken ct)
     {
         var process = session.Process;
         var monitor = new GameLogMonitor(session.LogPath);
-        var deadline = DateTimeOffset.UtcNow + GameWindowTimeout;
+        var effectiveTimeout = timeout is { } custom && custom > TimeSpan.Zero ? custom : GameWindowTimeout;
+        var deadline = DateTimeOffset.UtcNow + effectiveTimeout;
         var loaderWindowLogged = false;
         var lastReportedMilestone = 0;
 
@@ -344,7 +606,7 @@ public sealed class GameLaunchService(
             if (DateTimeOffset.UtcNow > deadline)
             {
                 throw new LaunchException(
-                    $"等待游戏窗口超时（{GameWindowTimeout.TotalMinutes:0} 分钟）",
+                    $"等待游戏窗口超时（{effectiveTimeout.TotalSeconds:0} 秒）",
                     monitor.Tail,
                     session.LogPath);
             }

@@ -47,6 +47,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Solar.Core\Solar.Core.csproj" />
+    <ProjectReference Include="..\Solar.Mcp\Solar.Mcp.csproj" />
   </ItemGroup>
 
   <!--

@@ -95,6 +95,31 @@ public sealed class LauncherSettings
     /// <summary>用户选择忽略的更新版本号（不带前导 v），仅跳过自动弹窗/横幅提示，仍可手动检查。</summary>
     public string? IgnoredUpdateVersion { get; set; }
 
+    /// <summary>是否启用内置本地 MCP 服务（默认关闭，仅监听 127.0.0.1）。</summary>
+    public bool McpEnabled { get; set; }
+
+    /// <summary>内置 MCP 服务的本地监听端口（1024–65535）。</summary>
+    public int McpPort { get; set; } = 27182;
+
+    /// <summary>内置 MCP 服务的权限档位。</summary>
+    public McpPermissionLevel McpPermissionLevel { get; set; } = McpPermissionLevel.Standard;
+
+    /// <summary>内置 MCP 服务的 Bearer Token（落盘时经 DPAPI 加密，内存中为明文）。</summary>
+    public string? McpAuthToken { get; set; }
+
+}
+
+/// <summary>内置 MCP 服务允许外部 Agent 执行的操作权限级别。</summary>
+public enum McpPermissionLevel
+{
+    /// <summary>只读诊断：仅允许查询状态、版本、Mod、日志、崩溃分析与配置文件读取。</summary>
+    ReadOnly = 0,
+
+    /// <summary>调试与调优（推荐）：允许启停游戏、下载/更新/开关 Mod、创建版本与备份后修改配置。</summary>
+    Standard = 1,
+
+    /// <summary>完全控制：额外允许删除版本/Mod/存档及修改全局启动器设置。</summary>
+    Full = 2,
 }
 
 /// <summary>应用内更新的发布通道。</summary>

@@ -27,8 +27,9 @@ public sealed class SettingsService(AppPaths paths) : ISettingsService
                              .ConfigureAwait(false)
                          ?? new LauncherSettings();
 
-            // 透明解密 CurseForgeApiKey（同时向后兼容旧版明文配置）
+            // 透明解密敏感凭据（同时向后兼容旧版明文配置）
             loaded.CurseForgeApiKey = DataProtection.UnprotectString(loaded.CurseForgeApiKey);
+            loaded.McpAuthToken = DataProtection.UnprotectString(loaded.McpAuthToken);
             loaded.MinecraftFolders ??= [];
             loaded.CustomJavaPaths ??= [];
             Current = loaded;
@@ -83,6 +84,10 @@ public sealed class SettingsService(AppPaths paths) : ISettingsService
                 UpdateChannel = Current.UpdateChannel,
                 AutoCheckUpdates = Current.AutoCheckUpdates,
                 IgnoredUpdateVersion = Current.IgnoredUpdateVersion,
+                McpEnabled = Current.McpEnabled,
+                McpPort = Math.Clamp(Current.McpPort, 1024, 65535),
+                McpPermissionLevel = Current.McpPermissionLevel,
+                McpAuthToken = DataProtection.ProtectString(Current.McpAuthToken),
             };
 
             await JsonFile.WriteAsync(paths.SettingsFile, snapshot, ct).ConfigureAwait(false);
