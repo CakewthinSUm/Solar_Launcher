@@ -11,6 +11,7 @@ using Solar.Core.Java;
 using Solar.Core.Minecraft;
 using Solar.Core.Paths;
 using Solar.Core.Settings;
+using Solar.Mcp;
 
 namespace Solar.App;
 
@@ -64,12 +65,14 @@ public partial class App : Application
         });
 
         services.AddSolarCore();
+        services.AddSolarMcp();
 
         services.AddSingleton<INavigationService, NavigationService>();
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<TaskbarProgressService>();
         services.AddSingleton<AppUpdateCoordinator>();
         services.AddSingleton<GameProcessCoordinator>();
+        services.AddSingleton<McpHostCoordinator>();
 
         services.AddTransient<HomeViewModel>();
         services.AddTransient<VersionsViewModel>();
@@ -125,6 +128,8 @@ public partial class App : Application
 
         // 后台静默检查更新，不阻塞首屏渲染
         _ = Services.GetRequiredService<AppUpdateCoordinator>().CheckOnStartupAsync();
+        // 按用户设置决定是否启动内置 MCP 服务（默认关闭）
+        _ = Services.GetRequiredService<McpHostCoordinator>().InitializeOnStartupAsync();
     }
 
     /// <summary>主窗口引用，供对话框等需要 XamlRoot 的地方使用。</summary>

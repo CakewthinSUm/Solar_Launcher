@@ -7,6 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:views="using:Solar.App.Views"
     xmlns:vm="using:Solar.App.ViewModels"
+    xmlns:mcpRuntime="using:Solar.Mcp.Runtime"
     mc:Ignorable="d">
 
     <!--
@@ -744,6 +745,269 @@
                                 PlaceholderText="留空" />
                         </StackPanel>
                     </Border>
+                </StackPanel>
+
+                <!-- 关于 -->
+                <!-- AI Agent (MCP) -->
+                <StackPanel Spacing="4">
+                    <TextBlock
+                        Margin="0,0,0,6"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="MCP 服务" />
+
+                    <Border Style="{StaticResource SolarCardStyle}">
+                        <StackPanel Spacing="14">
+                            <!-- 第 1 行：启用 MCP 服务开关 -->
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="启用 MCP 服务" />
+                                    <TextBlock
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind ViewModel.Mcp.StatusText, Mode=OneWay}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="启用 MCP 服务"
+                                    IsOn="{x:Bind ViewModel.Mcp.IsEnabled, Mode=TwoWay}"
+                                    OffContent=""
+                                    OnContent="" />
+                            </Grid>
+
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <!-- 第 2 行：MCP 地址 -->
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Grid.Column="0"
+                                    VerticalAlignment="Center"
+                                    Text="MCP 地址" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    FontFamily="Consolas"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind ViewModel.Mcp.EndpointUrl, Mode=OneWay}" />
+                                <Button
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="复制 MCP 地址"
+                                    Command="{x:Bind ViewModel.Mcp.CopyEndpointCommand}"
+                                    ToolTipService.ToolTip="复制 MCP 地址">
+                                    <FontIcon FontSize="14" Glyph="&#xE8C8;" />
+                                </Button>
+                            </Grid>
+
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <!-- 第 3 行：随机鉴权密钥展示框 -->
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        VerticalAlignment="Center"
+                                        Text="鉴权密钥（Bearer Token）" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="请求头需携带 Authorization: Bearer &lt;密钥&gt;" />
+                                </Grid>
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox
+                                        Grid.Column="0"
+                                        AutomationProperties.Name="MCP 鉴权密钥"
+                                        FontFamily="Consolas"
+                                        IsReadOnly="True"
+                                        Text="{x:Bind ViewModel.Mcp.DisplayedToken, Mode=OneWay}" />
+                                    <Button
+                                        Grid.Column="1"
+                                        AutomationProperties.Name="显示或隐藏密钥"
+                                        Command="{x:Bind ViewModel.Mcp.ToggleRevealTokenCommand}"
+                                        IsEnabled="{x:Bind ViewModel.Mcp.HasToken, Mode=OneWay}"
+                                        ToolTipService.ToolTip="{x:Bind ViewModel.Mcp.RevealTooltip, Mode=OneWay}">
+                                        <FontIcon FontSize="14" Glyph="{x:Bind ViewModel.Mcp.RevealGlyph, Mode=OneWay}" />
+                                    </Button>
+                                    <Button
+                                        Grid.Column="2"
+                                        AutomationProperties.Name="复制密钥"
+                                        Command="{x:Bind ViewModel.Mcp.CopyTokenCommand}"
+                                        IsEnabled="{x:Bind ViewModel.Mcp.HasToken, Mode=OneWay}"
+                                        ToolTipService.ToolTip="复制随机密钥">
+                                        <FontIcon FontSize="14" Glyph="&#xE8C8;" />
+                                    </Button>
+                                    <Button
+                                        Grid.Column="3"
+                                        AutomationProperties.Name="重新生成随机密钥"
+                                        Command="{x:Bind ViewModel.Mcp.RegenerateTokenCommand}"
+                                        Content="重置密钥"
+                                        ToolTipService.ToolTip="生成新的随机密钥，旧密钥会立即失效" />
+                                </Grid>
+                            </StackPanel>
+
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <!-- 第 4 行：端口、权限档位与一键复制客户端配置 -->
+                            <Grid ColumnSpacing="16" RowSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="监听端口" />
+                                    <TextBlock
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="仅监听本机回环 127.0.0.1，端口冲突时可修改并应用。" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <NumberBox
+                                        Width="124"
+                                        AutomationProperties.Name="MCP 监听端口"
+                                        Maximum="65535"
+                                        Minimum="1024"
+                                        SpinButtonPlacementMode="Compact"
+                                        Value="{x:Bind ViewModel.Mcp.PortValue, Mode=TwoWay}" />
+                                    <Button
+                                        Command="{x:Bind ViewModel.Mcp.ApplyPortCommand}"
+                                        Content="应用" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="1" Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="权限级别" />
+                                    <TextBlock
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="控制外部 Agent 可执行的操作范围（启动器自更新仅允许只读查询）。"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox
+                                    Grid.Row="1"
+                                    Grid.Column="1"
+                                    MinWidth="200"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="MCP 权限级别"
+                                    SelectedIndex="{x:Bind ViewModel.Mcp.PermissionLevelIndex, Mode=TwoWay}">
+                                    <ComboBoxItem Content="只读诊断（最安全）" />
+                                    <ComboBoxItem Content="调试与调优（推荐）" />
+                                    <ComboBoxItem Content="完全控制（含删除）" />
+                                </ComboBox>
+
+                                <StackPanel Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
+                                    <Button
+                                        Command="{x:Bind ViewModel.Mcp.CopyClientConfigCommand}"
+                                        Content="复制客户端配置 JSON"
+                                        IsEnabled="{x:Bind ViewModel.Mcp.HasToken, Mode=OneWay}" />
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                        Text="{x:Bind ViewModel.Mcp.CopyFeedback, Mode=OneWay}"
+                                        Visibility="{x:Bind ViewModel.Mcp.HasCopyFeedback, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <InfoBar
+                                IsClosable="False"
+                                IsOpen="{x:Bind ViewModel.Mcp.HasError, Mode=OneWay}"
+                                Message="{x:Bind ViewModel.Mcp.ErrorMessage, Mode=OneWay}"
+                                Severity="Error"
+                                Title="MCP 服务异常" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 最近调用审计记录（有记录时展示） -->
+                    <Expander
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        Header="最近 MCP 调用记录"
+                        Visibility="{x:Bind ViewModel.Mcp.HasAuditEntries, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                        <StackPanel Spacing="8">
+                            <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                                <Button
+                                    Command="{x:Bind ViewModel.Mcp.ClearAuditLogCommand}"
+                                    Content="清空记录" />
+                            </StackPanel>
+                            <ListView
+                                MaxHeight="220"
+                                ItemsSource="{x:Bind ViewModel.Mcp.RecentAuditEntries}"
+                                SelectionMode="None">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="mcpRuntime:McpAuditEntry">
+                                        <Grid Padding="0,4" ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="64" />
+                                                <ColumnDefinition Width="170" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="52" />
+                                                <ColumnDefinition Width="60" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                FontFamily="Consolas"
+                                                Text="{x:Bind TimeText}" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                FontFamily="Consolas"
+                                                Text="{x:Bind ToolName}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="2"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind ArgumentsSummary}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="3"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind StatusText}" />
+                                            <TextBlock
+                                                Grid.Column="4"
+                                                HorizontalAlignment="Right"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind DurationText}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </StackPanel>
+                    </Expander>
                 </StackPanel>
 
                 <!-- 关于 -->

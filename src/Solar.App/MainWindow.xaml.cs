@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window
     private readonly TaskbarProgressService _taskbarProgress = App.GetService<TaskbarProgressService>();
     private readonly AppUpdateCoordinator _updateCoordinator = App.GetService<AppUpdateCoordinator>();
     private readonly GameProcessCoordinator _processCoordinator = App.GetService<GameProcessCoordinator>();
+    private readonly McpHostCoordinator _mcpCoordinator = App.GetService<McpHostCoordinator>();
 
     public MainWindow()
     {
@@ -83,6 +84,7 @@ public sealed partial class MainWindow : Window
             _updateCoordinator.PropertyChanged -= UpdateCoordinator_PropertyChanged;
             _processCoordinator.PropertyChanged -= ProcessCoordinator_PropertyChanged;
             _processCoordinator.CloseAllLogWindows();
+            _mcpCoordinator.Shutdown();
         };
         SyncUpdateInfoBar();
         RunningGamesListView.ItemsSource = _processCoordinator.RunningSessions;

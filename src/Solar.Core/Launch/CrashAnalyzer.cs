@@ -22,6 +22,9 @@ public interface ICrashAnalyzer
     CrashAnalysisResult Analyze(CrashAnalysisContext context);
 
     CrashAnalysisResult Analyze(GameProcessSession session, string? startupFailureReason = null);
+
+    /// <summary>对指定版本游戏目录中的最新崩溃报告与日志执行离线诊断。</summary>
+    CrashAnalysisResult AnalyzeDirectory(GameVersion version, string gameDirectory);
 }
 
 /// <summary>
@@ -71,9 +74,23 @@ public sealed partial class CrashAnalyzer : ICrashAnalyzer
             session.MaxMemoryMb,
             session.GetBufferedLogs()));
 
+    public CrashAnalysisResult AnalyzeDirectory(GameVersion version, string gameDirectory) =>
+        Analyze(new CrashAnalysisContext(
+            version,
+            gameDirectory,
+            LauncherLogPath: "",
+            StartedAt: DateTimeOffset.MinValue,
+            EndedAt: DateTimeOffset.Now,
+            ExitCode: null,
+            OccurredDuringStartup: false,
+            JavaPath: version.JavaPath,
+            MaxMemoryMb: version.MaxMemoryMb ?? 0));
+
     public CrashAnalysisResult Analyze(CrashAnalysisContext context)
     {
-        var lowerBoundUtc = context.StartedAt.UtcDateTime.AddSeconds(-3);
+        var lowerBoundUtc = context.StartedAt.UtcDateTime > DateTime.MinValue.AddSeconds(5)
+            ? context.StartedAt.UtcDateTime.AddSeconds(-3)
+            : DateTime.MinValue;
         var crashReportPath = FindLatestFile(
             Path.Combine(context.GameDirectory, "crash-reports"),
             "crash-*.txt",
