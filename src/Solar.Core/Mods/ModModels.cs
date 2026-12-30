@@ -140,6 +140,12 @@ public sealed record ModProject
     public string? Slug { get; init; }
     public required string Title { get; init; }
 
+    /// <summary>中文译名（来自内置或用户自定义译名库）；未匹配时为 null。</summary>
+    public string? ChineseName { get; init; }
+
+    /// <summary>可选的 MC百科（mcmod.cn）词条 ID。</summary>
+    public int? McModId { get; init; }
+
     /// <summary>列表里显示的一行简介。</summary>
     public string Summary { get; init; } = "";
 

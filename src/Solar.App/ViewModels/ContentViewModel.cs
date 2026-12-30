@@ -42,9 +42,11 @@ public sealed partial class ContentListItemViewModel(
     ContentPack pack,
     bool canToggle,
     ContentMetadata? metadata = null,
-    ContentOnlineMatch? onlineMatch = null) : ObservableObject
+    ContentOnlineMatch? onlineMatch = null,
+    IModTranslationService? translations = null) : ObservableObject
 {
     private readonly bool _canToggle = canToggle;
+    private readonly IModTranslationService? _translations = translations;
     private bool _onlineIconFailed;
     private bool _isUpdating;
 
@@ -73,12 +75,9 @@ public sealed partial class ContentListItemViewModel(
         : IsObsoleteDuplicate ? "历史版本" : "多版本";
 
     /// <summary>
-    /// 列表主标题：优先显示资源自身的真实名称。
-    /// Mod 优先使用本地清单名称；资源包 / 光影本地通常没有独立标题字段，因此优先使用在线匹配标题；
-    /// 存档优先显示 <c>level.dat</c> 中的 <c>LevelName</c>；均缺失时再退回清理扩展名后的名称。
-    /// 完整文件名始终在详情页里显示。
+    /// 未叠加中文译名前的原始名称（Mod 清单名 / 在线标题 / 存档名 / 文件名）。
     /// </summary>
-    public string DisplayName => Kind switch
+    public string OriginalDisplayName => Kind switch
     {
         ContentKind.Saves =>
             FirstNonEmpty(Metadata.Name, Pack.Name) ?? Pack.Name,
@@ -89,6 +88,28 @@ public sealed partial class ContentListItemViewModel(
             FirstNonEmpty(Metadata.Name, OnlineMatch?.Project.Title, ContentMetadata.CleanFileNameTitle(Pack.Name, Pack.IsDirectory))
             ?? Pack.DisplayName,
     };
+
+    private ModTranslationEntry? Translation => Kind == ContentKind.Saves
+        ? null
+        : _translations?.FindForLocal(Kind, Metadata.ModId, OriginalDisplayName, OnlineMatch?.Project.Slug);
+
+    private string? ResolvedChineseName => Kind == ContentKind.Saves
+        ? null
+        : FirstNonEmpty(OnlineMatch?.Project.ChineseName, Translation?.ChineseName);
+
+    /// <summary>
+    /// 列表主标题：非存档且匹配到中文译名时优先展示中文译名，否则展示真实名称。
+    /// 完整文件名始终在详情页里显示。
+    /// </summary>
+    public string DisplayName => Kind == ContentKind.Saves
+        ? OriginalDisplayName
+        : ModDisplay.PrimaryTitle(ResolvedChineseName, OriginalDisplayName);
+
+    public string OriginalTitle => Kind == ContentKind.Saves
+        ? ""
+        : ModDisplay.SecondaryOriginalTitle(ResolvedChineseName, OriginalDisplayName);
+
+    public bool HasOriginalTitle => !string.IsNullOrEmpty(OriginalTitle);
 
     public string VersionText
     {
@@ -322,6 +343,9 @@ public sealed partial class ContentListItemViewModel(
 
     public bool MatchesQuery(string query) =>
         DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || OriginalDisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || (ResolvedChineseName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (Translation?.Aliases.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase)) ?? false)
         || Pack.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
         || Pack.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
         || (Metadata.Name?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
@@ -334,6 +358,9 @@ public sealed partial class ContentListItemViewModel(
     private void NotifyAll()
     {
         OnPropertyChanged(nameof(DisplayName));
+        OnPropertyChanged(nameof(OriginalDisplayName));
+        OnPropertyChanged(nameof(OriginalTitle));
+        OnPropertyChanged(nameof(HasOriginalTitle));
         OnPropertyChanged(nameof(VersionText));
         OnPropertyChanged(nameof(HasVersion));
         OnPropertyChanged(nameof(HasUpdate));
@@ -400,6 +427,7 @@ public sealed partial class ContentViewModel : ViewModelBase
     private readonly IContentMetadataReader _metadataReader;
     private readonly IContentOnlineLookupService _onlineLookup;
     private readonly IContentUpdateService _updates;
+    private readonly IModTranslationService _translations;
     private readonly IVersionRepository _versions;
     private readonly IMinecraftFolderService _folders;
     private readonly MinecraftPaths _paths;
@@ -506,6 +534,7 @@ public sealed partial class ContentViewModel : ViewModelBase
         IContentMetadataReader metadataReader,
         IContentOnlineLookupService onlineLookup,
         IContentUpdateService updates,
+        IModTranslationService translations,
         IVersionRepository versions,
         IMinecraftFolderService folders,
         MinecraftPaths paths,
@@ -517,6 +546,7 @@ public sealed partial class ContentViewModel : ViewModelBase
         _metadataReader = metadataReader;
         _onlineLookup = onlineLookup;
         _updates = updates;
+        _translations = translations;
         _versions = versions;
         _folders = folders;
         _paths = paths;
@@ -983,7 +1013,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             var packs = _content.List(kind, EffectiveGameDirectory);
             foreach (var pack in packs)
             {
-                _allItems.Add(new ContentListItemViewModel(kind, pack, canToggle));
+                _allItems.Add(new ContentListItemViewModel(kind, pack, canToggle, translations: _translations));
             }
         }
         catch (Exception ex)

@@ -13,7 +13,7 @@ public sealed partial class AddonInstallItemViewModel(ModInstallItem item) : Obs
 {
     public ModInstallItem Item { get; } = item;
 
-    public string Title => Item.Project.Title;
+    public string Title => ModDisplay.CombinedTitle(Item.Project.ChineseName, Item.Project.Title);
 
     public string VersionText => Item.Version is { } version
         ? $"{version.VersionNumber} · {ModDisplay.FileSize(version.File.Size)}"
@@ -148,7 +148,7 @@ public sealed partial class AddonInstallDialogViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsDataPack));
 
         TypeLabel = project.ProjectType.DisplayName();
-        Header = $"安装 {project.Title} {version.VersionNumber}";
+        Header = $"安装 {ModDisplay.CombinedTitle(project.ChineseName, project.Title)} {version.VersionNumber}";
 
         _updatingWorld = true;
         try

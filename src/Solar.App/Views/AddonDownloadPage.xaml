@@ -87,7 +87,7 @@
                     </ComboBox>
                 </Grid>
 
-                <!-- 两个源都只认英文名，占位文案里直接说明 -->
+                <!-- 支持中文译名（本地词典映射）或英文原名搜索 -->
                 <AutoSuggestBox
                     PlaceholderText="{x:Bind ViewModel.SearchPlaceholder, Mode=OneWay}"
                     QueryIcon="Find"
@@ -213,10 +213,26 @@
                                 Grid.Column="1"
                                 VerticalAlignment="Center"
                                 Spacing="2">
-                                <TextBlock
-                                    Style="{StaticResource BodyStrongTextBlockStyle}"
-                                    Text="{x:Bind Title}"
-                                    TextTrimming="CharacterEllipsis" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        MaxWidth="320"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        Text="{x:Bind Title}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind OriginalTitle}"
+                                        TextTrimming="CharacterEllipsis"
+                                        Visibility="{x:Bind HasOriginalTitle, Converter={StaticResource VisibleWhenTrue}}" />
+                                </Grid>
                                 <TextBlock
                                     MaxLines="2"
                                     Style="{StaticResource CaptionTextBlockStyle}"

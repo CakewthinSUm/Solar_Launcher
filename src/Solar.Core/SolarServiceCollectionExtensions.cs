@@ -132,6 +132,7 @@ public static class SolarServiceCollectionExtensions
 
         services.AddSingleton<IModCatalog, ModrinthCatalog>();
         services.AddSingleton<IModCatalog, CurseForgeCatalog>();
+        services.AddSingleton<IModTranslationService, ModTranslationService>();
         services.AddSingleton<IModCatalogService, ModCatalogService>();
         services.AddSingleton<IModFileDownloader, ModFileDownloader>();
         services.AddSingleton<IModInstaller, ModInstaller>();

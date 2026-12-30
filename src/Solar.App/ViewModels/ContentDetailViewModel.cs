@@ -55,7 +55,7 @@ public sealed partial class ContentSearchHitViewModel(ModProject project) : Obse
 
     public ModProject Project { get; } = project;
 
-    public string Title => Project.Title;
+    public string Title => ModDisplay.CombinedTitle(Project.ChineseName, Project.Title);
 
     public string Summary => Project.Summary;
 
@@ -130,6 +130,7 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
     private readonly IContentOnlineLookupService _onlineLookup;
     private readonly IContentUpdateService _updates;
     private readonly IModCatalogService _catalog;
+    private readonly IModTranslationService _translations;
     private readonly IDialogService _dialogs;
     private readonly ILogger<ContentDetailViewModel> _logger;
 
@@ -139,6 +140,7 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
     private ContentMetadata _metadata = ContentMetadata.Empty;
     private ContentOnlineMatch? _onlineMatch;
     private ContentUpdateCheckResult? _updateCheck;
+    private int? _matchedMcModId;
     private bool _onlineIconFailed;
     private bool _searchQueryInitialized;
     private int _searchGeneration;
@@ -148,6 +150,10 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _displayName = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOriginalTitle))]
+    private string _originalTitle = "";
 
     [ObservableProperty]
     private string _fileNameLabel = "完整文件名";
@@ -390,9 +396,12 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
     public Uri? CurseForgeSearchUri => BuildCurseForgeSearchUri();
 
     public Uri? McModSearchUri =>
-        HasSearchQuery
+        ModDisplay.BuildMcModClassUri(_matchedMcModId)
+        ?? (HasSearchQuery
             ? ParseHttpUri($"https://search.mcmod.cn/s?key={Uri.EscapeDataString(SearchQuery.Trim())}")
-            : null;
+            : null);
+
+    public bool HasOriginalTitle => !string.IsNullOrWhiteSpace(OriginalTitle);
 
     public bool HasSearchError => !string.IsNullOrWhiteSpace(SearchError);
 
@@ -460,6 +469,7 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
         IContentOnlineLookupService onlineLookup,
         IContentUpdateService updates,
         IModCatalogService catalog,
+        IModTranslationService translations,
         IDialogService dialogs,
         ILogger<ContentDetailViewModel> logger)
     {
@@ -468,6 +478,7 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
         _onlineLookup = onlineLookup;
         _updates = updates;
         _catalog = catalog;
+        _translations = translations;
         _dialogs = dialogs;
         _logger = logger;
     }
@@ -1063,7 +1074,7 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
             ? $"管理  /  {_section.Title}  /  {v.Name}"
             : $"管理  /  {_section.Title}";
 
-        DisplayName = kind switch
+        var originalDisplayName = kind switch
         {
             ContentKind.Saves => FirstNonEmpty(_metadata.Name, _pack.Name) ?? _pack.Name,
             ContentKind.ResourcePacks or ContentKind.ShaderPacks =>
@@ -1072,6 +1083,19 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
             _ => FirstNonEmpty(_metadata.Name, _onlineMatch?.Project.Title, ContentMetadata.CleanFileNameTitle(_pack.Name, _pack.IsDirectory))
                  ?? _pack.DisplayName,
         };
+
+        var translation = kind == ContentKind.Saves
+            ? null
+            : _translations.FindForLocal(kind, _metadata.ModId, originalDisplayName, _onlineMatch?.Project.Slug);
+        var chineseName = FirstNonEmpty(_onlineMatch?.Project.ChineseName, translation?.ChineseName);
+        _matchedMcModId = _onlineMatch?.Project.McModId ?? translation?.McModId;
+
+        DisplayName = kind == ContentKind.Saves
+            ? originalDisplayName
+            : ModDisplay.PrimaryTitle(chineseName, originalDisplayName);
+        OriginalTitle = kind == ContentKind.Saves
+            ? ""
+            : ModDisplay.SecondaryOriginalTitle(chineseName, originalDisplayName);
 
         FileNameLabel = _pack.IsDirectory ? "完整文件夹名" : "完整文件名";
         FullFileName = _pack.Name;
@@ -1158,7 +1182,7 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
         HasOnlineMatch = _onlineMatch is not null;
         if (_onlineMatch is { } match)
         {
-            OnlineTitle = match.Project.Title;
+            OnlineTitle = ModDisplay.CombinedTitle(match.Project.ChineseName, match.Project.Title);
             OnlineSummary = match.Project.Summary;
             OnlineWebsiteUrl = ContentMetadata.SanitizeHttpUrl(match.Project.WebsiteUrl) ?? "";
 
@@ -1184,7 +1208,7 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
             }
 
             OnlineMetaText = string.Join(" · ", metaParts);
-            OnlineDifferentTitleHint = !string.Equals(match.Project.Title, DisplayName, StringComparison.OrdinalIgnoreCase)
+            OnlineDifferentTitleHint = !string.Equals(match.Project.Title, originalDisplayName, StringComparison.OrdinalIgnoreCase)
                 ? $"在线项目名：{match.Project.Title}"
                 : "";
         }
@@ -1270,6 +1294,8 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasHomepageUrl));
         OnPropertyChanged(nameof(HasSourceUrl));
         OnPropertyChanged(nameof(HasIssuesUrl));
+        OnPropertyChanged(nameof(HasOriginalTitle));
+        OnPropertyChanged(nameof(McModSearchUri));
     }
 
     private Uri? BuildModrinthSearchUri()

@@ -33,6 +33,12 @@ public sealed partial class AddonProjectViewModel : ViewModelBase
     private string _title = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOriginalTitle))]
+    private string _originalTitle = "";
+
+    public bool HasOriginalTitle => !string.IsNullOrEmpty(OriginalTitle);
+
+    [ObservableProperty]
     private string _summary = "";
 
     [ObservableProperty]
@@ -62,6 +68,12 @@ public sealed partial class AddonProjectViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(WebsiteUri))]
     private string? _websiteUrl;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMcModLink))]
+    private Uri? _mcModUri;
+
+    public bool HasMcModLink => McModUri is not null;
 
     /// <summary><see cref="HyperlinkButton.NavigateUri"/> 要的是 Uri，x:Bind 不会自动转换字符串。</summary>
     public Uri? WebsiteUri =>
@@ -237,6 +249,8 @@ public sealed partial class AddonProjectViewModel : ViewModelBase
             ApplyProject(project with
             {
                 ProjectType = detail.ProjectType == ModProjectType.Mod ? project.ProjectType : detail.ProjectType,
+                ChineseName = detail.ChineseName ?? project.ChineseName,
+                McModId = detail.McModId ?? project.McModId,
                 Body = detail.Body ?? project.Body,
                 Gallery = detail.Gallery.Count > 0 ? detail.Gallery : project.Gallery,
                 Author = detail.Author ?? project.Author,
@@ -334,11 +348,13 @@ public sealed partial class AddonProjectViewModel : ViewModelBase
     {
         _project = project;
 
-        Title = project.Title;
+        Title = ModDisplay.PrimaryTitle(project.ChineseName, project.Title);
+        OriginalTitle = ModDisplay.SecondaryOriginalTitle(project.ChineseName, project.Title);
         Summary = project.Summary;
         IconUrl = project.IconUrl;
         HasIcon = !string.IsNullOrWhiteSpace(project.IconUrl);
-        Initial = ModDisplay.Initial(project.Title);
+        Initial = ModDisplay.Initial(Title);
+        McModUri = ModDisplay.BuildMcModClassUri(project.McModId);
         LoadersText = ModDisplay.Loaders(project.Loaders);
         HasLoaders = project.ProjectType.UsesLoader() && project.Loaders.Count > 0;
         TypeLabel = project.ProjectType.DisplayName();

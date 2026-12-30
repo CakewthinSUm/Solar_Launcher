@@ -1,0 +1,511 @@
+# Solar Launcher 内置 Mod / 光影 / 资源包 / 整合包 / 数据包 中文译名库
+# 格式（UTF-8，制表符分隔，末尾空列可省略）：
+# Type	ModrinthSlug	CurseForgeSlug	ModIds	ChineseName	Aliases	McModId
+# 用户可在 %APPDATA%\SolarLauncher\mod-translations.tsv 放置同名文件进行补充或覆盖（亦兼容 PCL WikiEntries.txt 行格式：mrSlug@cfSlug|中文名(英文名)）
+
+# ==================== 性能优化 / 渲染 / 光影引擎 ====================
+mod	sodium	sodium	sodium	钠	Sodium,性能优化,渲染优化
+mod	lithium	lithium	lithium	锂	Lithium,性能优化,服务端优化
+mod	phosphor	phosphor	phosphor	磷	Phosphor,光照优化
+mod	starlight	starlight,starlight-forge	starlight	星光	Starlight,光照优化
+mod	iris	irisshaders	iris	Iris 光影	Iris Shaders,光影加载器,光影
+mod	indium	indium	indium	铟	Indium,渲染兼容
+mod	ferrite-core	ferritecore	ferritecore	铁氧体磁芯	FerriteCore,内存优化
+mod	immediatelyfast	immediatelyfast	immediatelyfast	立即加速	ImmediatelyFast,渲染优化,性能优化
+mod	entityculling	entity-culling	entityculling	实体剔除	Entity Culling,性能优化,剔除
+mod	modernfix	modernfix	modernfix	现代修复	ModernFix,性能优化,内存优化,启动优化
+mod	embeddium	embeddium	embeddium	嵌入钠	Embeddium,性能优化,渲染优化
+mod	rubidium	rubidium	rubidium	铷	Rubidium,性能优化,渲染优化
+mod	oculus	oculus	oculus	目镜	Oculus,光影加载器,光影
+mod	clumps	clumps	clumps	经验球聚拢	Clumps,经验合并,性能优化
+mod	spark	spark	spark	火花	spark,性能分析,卡顿排查
+mod	memoryleakfix	memoryleakfix	memoryleakfix	内存泄漏修复	MemoryLeakFix,内存优化
+mod	krypton	krypton	krypton	氪	Krypton,网络优化
+mod	c2me-fabric	c2me	c2me	并发区块管理引擎	C2ME,Concurrent Chunk Management Engine,区块优化
+mod	noisium	noisium	noisium	噪声优化	Noisium,区块生成优化,性能优化
+mod	dynamic-fps	dynamic-fps	dynamic_fps,dynamicfps	动态帧率	Dynamic FPS,后台降帧,性能优化
+mod	sodium-extra	sodium-extra	sodium-extra,sodiumextra	钠 · 扩展	Sodium Extra,钠扩展,性能优化
+mod	reeses-sodium-options	reeses-sodium-options	reeses-sodium-options,reeses_sodium_options	Reese 的钠选项	Reese's Sodium Options,钠界面
+mod	continuity	continuity	continuity	连接材质	Continuity,相连纹理,CTM
+mod	entitytexturefeatures	entity-texture-features-fabric	entity_texture_features	实体纹理特性	ETF,Entity Texture Features
+mod	entity-model-features	entity-model-features	entity_model_features	实体模型特性	EMF,Entity Model Features
+mod	distanthorizons	distant-horizons	distanthorizons	遥远的地平线	Distant Horizons,DH,远景,LOD
+mod	badoptimizations	badoptimizations	badoptimizations	坏优化	BadOptimizations,性能优化
+mod	scalablelux	scalablelux	scalablelux	可扩展光照	ScalableLux,光照优化
+mod	moreculling	moreculling	moreculling	更多剔除	More Culling,性能优化
+mod	threadtweak	threadtweak	threadtweak	线程微调	ThreadTweak,性能优化
+mod	saturn	saturn	saturn	土星	Saturn,内存优化
+mod	canary	canary	canary	金丝雀	Canary,性能优化,锂Forge版
+mod	radium-reforged	radium-reforged	radium	镭	Radium Reforged,性能优化
+mod	plutonium	plutonium	plutonium	钚	Plutonium,性能优化
+mod	dashloader	dashloader	dashloader	极速加载	DashLoader,启动优化
+mod	lazydfu	lazydfu	lazydfu	懒加载 DFU	LazyDFU,启动优化
+mod	alternate-current	alternate-current	alternate-current	交流电	Alternate Current,红石优化
+mod	exordium	exordium	exordium	序幕	Exordium,GUI优化,性能优化
+mod	cubes-without-borders	cubes-without-borders	cubes_without_borders	无边框全屏	Cubes Without Borders,无边框窗口
+mod	borderless-mining	borderless-mining	borderlessmining	无边框挖矿	Borderless Mining,无边框全屏
+mod	debugify	debugify	debugify	错误修复集合	Debugify,BUG修复
+mod	fastboot	fastboot	fastboot	快速启动	FastBoot,启动优化
+mod	fastload	fastload	fastload	快速加载	Fastload,加载优化
+mod	fancymenu	fancymenu	fancymenu	精致菜单	FancyMenu,主菜单自定义
+mod	sodium-shadowy-path-blocks	sodium-shadowy-path-blocks	sspb	钠 · 阴影土径	SSPB,Sodium Shadowy Path Blocks
+mod	chunky	chunky-pregenerator-forge,chunky-pregenerator	chunky	区块预生成	Chunky,预加载区块
+mod	nvidium	nvidium	nvidium	Nvidium 渲染引擎	Nvidium,N卡优化,渲染优化
+mod	vmp-fabric	vmp-fabric	vmp	非常多玩家	VMP,Very Many Players,服务端优化
+mod	krypton-fnp	krypton-foxified	kryptonfoxified,krypton_fnp	氪 · Forge版	Krypton Foxified,网络优化
+mod	alltheleaks	alltheleaks	alltheleaks	内存泄漏修复整合	AllTheLeaks,内存优化
+mod	packet-fixer	packet-fixer	packetfixer	数据包修复	Packet Fixer,网络修复
+mod	connectivity	connectivity	connectivity	连接性修复	Connectivity,联机修复
+mod	smooth-boot	smooth-boot,smooth-boot-reloaded	smoothboot	平滑启动	Smooth Boot,CPU优化,启动优化
+mod	servercore	servercore	servercore	服务端核心优化	ServerCore,服务端优化
+mod	fast-async-world-save	fast-async-world-save-forge-fabric	fastasyncworldsave	异步世界保存	Fast Async World Save
+mod	fix-gpu-memory-leak	fix-gpu-memory-leak	gpumemleakfix	显存泄漏修复	Fix GPU Memory Leak
+mod	log-begone	log-begone	logbegone	日志屏蔽	Log Begone
+mod	noisiumed	noisiumed	noisiumed	噪声优化 · 续	Noisiumed
+mod	entity-view-distance	entity-view-distance	entity-view-distance	实体视距	Entity View Distance
+
+# ==================== 核心前置 / API 库 ====================
+mod	fabric-api	fabric-api	fabric-api,fabric	Fabric API	Fabric前置,API
+mod	qsl	qsl	quilt_loader,quilted_fabric_api	Quilt 标准库	QSL,Quilted Fabric API,Quilt前置
+mod	architectury-api	architectury-api	architectury	架构 API	Architectury API,前置
+mod	cloth-config	cloth-config	cloth-config,cloth-config2	布料配置 API	Cloth Config,配置库,前置
+mod	geckolib	geckolib	geckolib,geckolib3	壁虎动画库	GeckoLib,动画库,前置
+mod	curios	curios	curios	饰品栏	Curios API,饰品前置
+mod	trinkets	trinkets	trinkets	小饰品	Trinkets,饰品栏,饰品前置
+mod	patchouli	patchouli	patchouli	帕秋莉手册	Patchouli,指导书,前置
+mod	bookshelf-lib	bookshelf	bookshelf	书架前置库	Bookshelf,前置
+mod	placebo	placebo	placebo	安慰剂前置库	Placebo,前置
+mod	kotlin-for-forge	kotlin-for-forge	kotlinforforge	Kotlin for Forge	KFF,Kotlin前置
+mod	fabric-language-kotlin	fabric-language-kotlin	fabric-language-kotlin	Fabric 语言 Kotlin	FLK,Kotlin前置
+mod	moonlight	selene	moonlight,selene	月光库	Moonlight Lib,Selene,前置
+mod	balm	balm	balm	香脂前置库	Balm,前置
+mod	collective	collective	collective	集体前置库	Collective,前置
+mod	citadel	citadel	citadel	堡垒前置库	Citadel,前置
+mod	terrablender	terrablender	terrablender	地形混合器	TerraBlender,群系前置
+mod	libx	libx	libx	LibX 前置库	LibX,前置
+mod	caelus	caelus	caelus	鞘翅 API	Caelus API,前置
+mod	cardinal-components-api	cardinal-components-api	cardinal-components	基数组件 API	CCA,Cardinal Components,前置
+mod	midnightlib	midnightlib	midnightlib	午夜库	MidnightLib,前置
+mod	yacl	yacl	yet_another_config_lib_v3	Yet Another Config Lib	YACL,配置库,前置
+mod	modmenu	modmenu	modmenu	模组菜单	Mod Menu,模组列表
+mod	forge-config-api-port	forge-config-api-port	forgeconfigapiport	Forge 配置 API 移植	Forge Config API Port,前置
+mod	puzzles-lib	puzzles-lib	puzzleslib	拼图库	Puzzles Lib,前置
+mod	iceberg	iceberg	iceberg	冰山前置库	Iceberg,前置
+mod	resourceful-lib	resourceful-lib	resourcefullib	资源丰富库	Resourceful Lib,前置
+mod	resourceful-config	resourceful-config	resourcefulconfig	资源丰富配置	Resourceful Config,配置库
+mod	creativecore	creativecore	creativecore	创造核心	CreativeCore,前置
+mod	codechicken-lib-1-8	codechicken-lib-1-8	codechickenlib	鸡骨头核心	CodeChicken Lib,CCL,前置
+mod	autoreglib	autoreglib	autoreglib	自动注册库	AutoRegLib,前置
+mod	flywheel	flywheel	flywheel	飞轮引擎	Flywheel,机械动力前置
+mod	azurelib	azurelib	azurelib	蔚蓝动画库	AzureLib,动画库,前置
+mod	smartbrainlib	smartbrainlib	smartbrainlib	智能大脑库	SmartBrainLib,SBL,前置
+mod	owo-lib	owo-lib	owo	oωo 库	owo-lib,前置
+mod	connector	sinytra-connector	connector	Sinytra 连接器	Sinytra Connector,Forge加载Fabric
+mod	forgified-fabric-api	forgified-fabric-api		Forgified Fabric API	FFAPI,Forge版FabricAPI
+mod	supermartijn642s-core-lib	supermartijn642s-core-lib	supermartijn642corelib	SuperMartijn642 核心库	SuperMartijn642's Core Lib
+mod	supermartijn642s-config-lib	supermartijn642s-config-lib	supermartijn642configlib	SuperMartijn642 配置库	SuperMartijn642's Config Lib
+mod	configured	configured	configured	已配置	Configured,配置界面
+mod	catalogue	catalogue	catalogue	目录	Catalogue,Forge模组菜单
+mod	ftb-library-forge	ftb-library-forge,ftb-library-fabric	ftblibrary	FTB 库	FTB Library,前置
+mod	ftb-teams-forge	ftb-teams-forge,ftb-teams-fabric	ftbteams	FTB 团队	FTB Teams
+mod	ftb-chunks-forge	ftb-chunks-forge,ftb-chunks-fabric	ftbchunks	FTB 区块	FTB Chunks,圈地,地图
+mod	ftb-quests-forge	ftb-quests-forge,ftb-quests-fabric	ftbquests	FTB 任务	FTB Quests,任务书
+mod	kubejs	kubejs	kubejs	KubeJS 魔改脚本	KubeJS,脚本
+mod	rhino	rhino	rhino	Rhino 脚本引擎	Rhino,KubeJS前置
+mod	glitchcore	glitchcore	glitchcore	故障核心	GlitchCore,前置
+mod	playeranimator	playeranimator	playeranimator	玩家动画库	playerAnimator,动作前置
+mod	pehkui	pehkui	pehkui	Pehkui 体型调整	Pehkui,缩放,体型
+mod	polylib	polylib	polylib	PolyLib 前置库	PolyLib
+mod	botarium	botarium	botarium	Botarium 前置库	Botarium
+mod	athena-ctm	athena	athena	雅典娜连接材质	Athena,CTM
+mod	fusion-connected-textures	fusion-connected-textures	fusion	融合连接材质	Fusion,CTM
+mod	cupboard	cupboard	cupboard	橱柜前置库	Cupboard
+mod	konkrete	konkrete	konkrete	Konkrete 前置库	Konkrete
+mod	melody	melody	melody	Melody 音频库	Melody
+mod	searchables	searchables	searchables	可搜索库	Searchables,前置
+mod	prism-lib	prism-lib	prism	棱镜库	Prism
+mod	octolib	octo-lib	octolib	八爪鱼库	OctoLib
+mod	fzzy-config	fzzy-config	fzzy_config	Fzzy 配置库	Fzzy Config
+mod	accessories	accessories	accessories	配饰栏	Accessories,饰品前置
+mod	framework	framework	framework	MrCrayfish 框架	Framework,前置
+mod	titanium	titanium	titanium	钛核心	Titanium,前置
+mod	cofh-core	cofh-core	cofh_core	CoFH 核心	CoFH Core,热力前置
+mod	cucumber	cucumber	cucumber	黄瓜核心	Cucumber Library,神秘农业前置
+mod	zerocore	zerocore	zerocore	零核心	ZeroCore 2
+mod	cyclops-core	cyclops-core	cyclops-core	独眼巨人核心	Cyclops Core
+mod	mantle	mantle	mantle	地幔前置库	Mantle,匠魂前置
+mod	blueprint	blueprint	blueprint	蓝图前置库	Blueprint,前置
+mod	zeta	zeta	zeta	Zeta 前置库	Zeta,夸克前置
+
+# ==================== UI / 信息 / 实用工具 ====================
+mod	jei	jei	jei	JEI 物品管理器	Just Enough Items,物品管理器,合成表
+mod	rei	roughly-enough-items	roughlyenoughitems	REI 物品管理器	Roughly Enough Items,物品管理器,合成表
+mod	emi	emi	emi	EMI 物品管理器	EMI,物品管理器,合成表
+mod	jade	jade	jade	玉	Jade,高亮信息,WAILA,你在看什么
+mod	wthit	wthit	wthit	我在看什么	WTHIT,What The Hell Is That,高亮信息
+mod	the-one-probe	the-one-probe	theoneprobe	检测器	The One Probe,TOP,高亮信息
+mod	appleskin	appleskin	appleskin	苹果皮	AppleSkin,饱和度,饥饿值
+mod	xaeros-minimap	xaeros-minimap	xaerominimap	Xaero 的小地图	Xaero's Minimap,小地图,地图
+mod	xaeros-world-map	xaeros-world-map	xaeroworldmap	Xaero 的世界地图	Xaero's World Map,世界地图,大地图
+mod	journeymap	journeymap	journeymap	旅行地图	JourneyMap,旅程地图,小地图,大地图
+mod	mouse-tweaks	mouse-tweaks	mousetweaks	鼠标手势	Mouse Tweaks,整理,鼠标微调
+mod	controlling	controlling	controlling	键位冲突显示	Controlling,按键绑定,快捷键
+mod	inventory-hud-plus	inventory-hud-forge	inventoryhud	物品栏 HUD+	Inventory HUD+,背包显示
+mod	inventory-profiles-next	inventory-profiles-next	inventoryprofilesnext	一键背包整理	Inventory Profiles Next,IPN,背包整理
+mod	just-enough-resources-jer	just-enough-resources-jer	jeresources	JER 资源查询	Just Enough Resources,掉落物查询
+mod	advancement-plaques	advancement-plaques	advancementplaques	进度牌匾	Advancement Plaques,成就美化
+mod	legendary-tooltips	legendary-tooltips	legendarytooltips	传奇提示框	Legendary Tooltips,物品边框
+mod	shulkerboxtooltip	shulkerboxtooltip	shulkerboxtooltip	潜影盒预览	ShulkerBoxTooltip,箱子预览
+mod	visual-workbench	visual-workbench	visualworkbench	可视化工作台	Visual Workbench
+mod	crafting-tweaks	crafting-tweaks	craftingtweaks	合成台微调	Crafting Tweaks
+mod	polymorph	polymorph	polymorph	多态合成	Polymorph,合成冲突解决
+mod	carry-on	carry-on	carryon	搬运	Carry On,抱起箱子,抱起生物
+mod	waystones	waystones	waystones	传送石碑	Waystones,指路石,传送
+mod	natures-compass	natures-compass	naturescompass	自然指南针	Nature's Compass,群系指南针
+mod	explorers-compass	explorers-compass	explorerscompass	探险家指南针	Explorer's Compass,结构指南针
+mod	corpse	corpse	corpse	尸体	Corpse,死亡墓碑
+mod	gravestone-mod	gravestone-mod	gravestone	墓碑	Gravestone Mod,死亡墓碑
+mod	light-overlay	light-overlay	lightoverlay	光照覆盖	Light Overlay,刷怪光照,F7
+mod	minihud	minihud	minihud	迷你 HUD	MiniHUD,信息显示,球体投影
+mod	litematica	litematica	litematica	投影	Litematica,建筑投影,蓝图投影
+mod	tweakeroo	tweakeroo	tweakeroo	微调工具	Tweakeroo,灵魂出窍,便捷操作
+mod	item-scroller	item-scroller	itemscroller	物品滚轮	Item Scroller,快速合成
+mod	malilib	malilib	malilib	MaLiLib 前置库	MaLiLib,投影前置
+mod	freecam	free-cam	freecam	自由视角	Freecam,灵魂出窍
+mod	zoomify	zoomify	zoomify	缩放增强	Zoomify,望远镜,放大
+mod	wi-zoom	wi-zoom	wi-zoom	WI 缩放	WI Zoom,放大
+mod	ok-zoomer	ok-zoomer	okzoomer	Ok 缩放	Ok Zoomer,放大
+mod	betterf3	betterf3	betterf3	更好的 F3	BetterF3,调试界面
+mod	chat-heads	chat-heads	chat_heads	聊天头像	Chat Heads
+mod	simple-voice-chat	simple-voice-chat	voicechat	简易语音聊天	Simple Voice Chat,语音
+mod	3dskinlayers	skin-layers-3d	skinlayers3d	3D 皮肤层	3D Skin Layers
+mod	first-person-model	first-person-model	firstperson	真实第一人称	First-Person Model
+mod	not-enough-animations	not-enough-animations	notenoughanimations	更多动作	Not Enough Animations
+mod	eating-animation	eating-animation-fabric,eating-animation-forge	eatinganimation	进食动画	Eating Animation
+mod	sound-physics-remastered	sound-physics-remastered	sound_physics_remastered	物理声效重制版	Sound Physics Remastered,回声
+mod	ambientsounds	ambientsounds	ambientsounds	环境音效	AmbientSounds
+mod	presence-footsteps	presence-footsteps	presencefootsteps	脚步声增强	Presence Footsteps
+mod	fallingleaves	falling-leaves-fabric,falling-leaves-forge	fallingleaves	落叶	Falling Leaves
+mod	visuality	visuality	visuality	视觉增强	Visuality,粒子效果
+mod	replaymod	replaymod	replaymod	回放模组	Replay Mod,录像
+mod	e4mc	e4mc	e4mc	e4mc 局域网联机	e4mc,联机
+mod	worldedit	worldedit	worldedit	创世神	WorldEdit,建筑工具
+mod	axiom	axiom	axiom	Axiom 建筑编辑器	Axiom,建筑工具
+mod	ftb-ultimine	ftb-ultimine-forge,ftb-ultimine-fabric	ftbultimine	FTB 连锁挖掘	FTB Ultimine,连锁挖矿
+mod	ore-excavation	ore-excavation	oreexcavation	矿脉挖掘	Ore Excavation,连锁挖矿
+mod	fallingtree	fallingtree	fallingtree	砍树	FallingTree,连锁砍树
+mod	vein-mining	vein-mining	veinmining	连锁附魔	Vein Mining,连锁挖矿
+mod	lambdynamiclights	lambdynamiclights	lambdynamiclights,lambdynlights	Lamb 动态光源	LambDynamicLights,移动光源
+mod	dynamic-lights	dynamic-lights	dynamiclights	动态光源	Dynamic Lights,移动光源
+mod	toast-control	toast-control	toastcontrol	弹窗控制	Toast Control
+mod	no-chat-reports	no-chat-reports	no-chat-reports	禁止聊天举报	No Chat Reports
+mod	enchantment-descriptions	enchantment-descriptions	enchdesc	附魔描述	Enchantment Descriptions
+mod	better-advancements	better-advancements	betteradvancements	更好的进度	Better Advancements
+mod	better-stats	better-stats	betterstats	更好的统计信息	Better Statistics Screen
+mod	equipment-compare	equipment-compare	equipmentcompare	装备对比	Equipment Compare
+mod	item-borders	item-borders	itemborders	物品边框	Item Borders
+mod	cherished-worlds	cherished-worlds	cherishedworlds	存档置顶	Cherished Worlds
+mod	default-options	default-options	defaultoptions	默认选项	Default Options
+mod	tooltipfix	tooltipfix	tooltipfix	提示框修复	ToolTipFix
+mod	blur-plus	blur-fabric,blur-forge	blur	模糊背景	Blur+,Blur
+mod	clear-despawn	clear-despawn	cleardespawn	掉落物闪烁	Clear Despawn
+mod	netherportalfix	netherportalfix	netherportalfix	下界传送门修复	NetherPortalFix
+mod	just-zoom	just-zoom	justzoom	简易缩放	Just Zoom
+mod	clean-tooltips	clean-tooltips	cleantooltips	简洁提示框	Clean Tooltips
+mod	iris-flywheel-compat	iris-flw-compat	irisflw	Iris 飞轮兼容	Iris Flywheel Compat
+mod	better-ping-display	better-ping-display-fabric,better-ping-display	betterpingdisplay	更好的延迟显示	Better Ping Display
+mod	clean-cut	cleancut	cleancut	透草攻击	CleanCut
+mod	swingthroughgrass	swingthroughgrass	swingthroughgrass	挥剑穿草	SwingThroughGrass
+mod	fast-leaf-decay	fast-leaf-decay	fastleafdecay	树叶快速腐烂	Fast Leaf Decay
+mod	inventory-sorter	inventory-sorter	inventorysorter	物品栏整理	Inventory Sorter
+mod	easy-shulker-boxes	easy-shulker-boxes	easyshulkerboxes	便捷潜影盒	Easy Shulker Boxes
+mod	jade-addons	jade-addons,jade-addons-fabric	jadeaddons	玉 · 附属	Jade Addons
+mod	just-enough-professions-jep	just-enough-professions-jep	justenoughprofessions	JEP 职业查询	Just Enough Professions
+mod	emi-loot	emi-loot	emi_loot	EMI 战利品	EMI Loot
+mod	customskinloader	customskinloader	customskinloader	万用皮肤补丁	CustomSkinLoader,皮肤补丁
+mod	i18nupdatemod	i18nupdatemod	i18nupdatemod	自动汉化更新	I18nUpdateMod,汉化
+mod	langpatch	imfast	langpatch	语言补丁	Language Patch
+mod	camera-mod	camera-mod	camera	相机	Camera Mod
+mod	essential-mod	essential	essential	Essential 联机	Essential Mod,联机
+mod	world-host	world-host	world-host	世界托管联机	World Host,联机
+mod	lootr	lootr	lootr	独立战利品箱	Lootr,多人箱子
+mod	chunk-loaders	chunk-loaders	chunkloaders	区块加载器	Chunk Loaders
+mod	compass-coords	compass-coords	compasscoords	指南针坐标	Compass Coords
+mod	xaeroplus	xaeroplus	xaeroplus	Xaero 地图增强	XaeroPlus
+mod	more-chat-history	more-chat-history	morechathistory	更多聊天历史	More Chat History
+mod	make_bubbles_pop	make-bubbles-pop	make_bubbles_pop	气泡破裂	Make Bubbles Pop
+mod	effective	effective	effective	水花与视觉特效	Effective
+mod	particular	particular	particular	细节粒子	Particular
+mod	subtle-effects	subtle-effects	subtle_effects	细微特效	Subtle Effects
+mod	entity-sound-features	entity-sound-features	entity_sound_features	实体音效特性	ESF
+
+# ==================== 大型科技 / 自动化 / 存储 ====================
+mod	create	create,create-fabric	create	机械动力	Create,齿轮,蒸汽
+mod	create-steam-n-rails	create-steam-n-rails	railways	机械动力 · 蒸汽与铁轨	Create: Steam 'n' Rails,火车
+mod	createaddition	createaddition	createaddition	机械动力 · 工艺与附加	Create Crafts & Additions,电机
+mod	create-deco	create-deco	createdeco	机械动力 · 装饰	Create Deco
+mod	create-enchantment-industry	create-enchantment-industry	create_enchantment_industry	机械动力 · 附魔工业	Create: Enchantment Industry
+mod	create-slice-and-dice	slice-and-dice	sliceanddice	机械动力 · 切片与切丁	Create Slice & Dice
+mod	create-new-age	create-new-age	create_new_age	机械动力 · 新时代	Create: New Age
+mod	create-big-cannons	create-big-cannons	createbigcannons	机械动力 · 大炮	Create Big Cannons
+mod	create-jetpack	create-jetpack	create_jetpack	机械动力 · 喷气背包	Create Jetpack
+mod	create-stuff-additions	create-stuff-additions	create_sa	机械动力 · 实用装备	Create Stuff & Additions
+mod	create-goggles	create-goggles	creategoggles	机械动力 · 护目镜	Create Goggles
+mod	clockwork	create-clockwork	vs_clockwork	机械动力 · 发条	Clockwork,瓦尔基里
+mod	valkyrien-skies	valkyrien-skies	valkyrienskies	瓦尔基里天空	Valkyrien Skies,飞艇,物理船
+mod	ae2	applied-energistics-2	ae2	应用能源2	Applied Energistics 2,AE2,存储
+mod	ae2wtlib	applied-energistics-2-wireless-terminals	ae2wtlib	AE2 无线终端	AE2WTLib
+mod	megacells	mega-cells	megacells	MEGA 存储元件	MEGA Cells,AE2附属
+mod	refined-storage	refined-storage	refinedstorage	精致存储	Refined Storage,RS,存储
+mod	mekanism	mekanism	mekanism	通用机械	Mekanism,科技,管道
+mod	mekanism-generators	mekanism-generators	mekanismgenerators	通用机械 · 发电机	Mekanism Generators
+mod	mekanism-tools	mekanism-tools	mekanismtools	通用机械 · 工具	Mekanism Tools
+mod	thermal-expansion	thermal-expansion	thermal_expansion	热力膨胀	Thermal Expansion,热力系列
+mod	thermal-foundation	thermal-foundation	thermal_foundation	热力基本	Thermal Foundation,热力系列
+mod	thermal-dynamics	thermal-dynamics	thermal_dynamics	热力管道	Thermal Dynamics,热力系列
+mod	thermal-cultivation	thermal-cultivation	thermal_cultivation	热力农业	Thermal Cultivation
+mod	thermal-innovation	thermal-innovation	thermal_innovation	热力革新	Thermal Innovation
+mod	immersive-engineering	immersive-engineering	immersiveengineering	沉浸工程	Immersive Engineering,IE
+mod	industrial-foregoing	industrial-foregoing	industrialforegoing	工业先锋	Industrial Foregoing
+mod	powah	powah-rearchitected	powah	Powah 能源	Powah!,电力,核电
+mod	flux-networks	flux-networks	fluxnetworks	通量网络	Flux Networks,无线输电
+mod	ender-io	ender-io	enderio	末影接口	Ender IO,EIO,导管
+mod	extreme-reactors	extreme-reactors	bigreactors	极限反应堆	Extreme Reactors,Big Reactors
+mod	biggerreactors	biggerreactors	biggerreactors	更大的反应堆	Bigger Reactors
+mod	pipez	pipez	pipez	通用管道	Pipez,管道
+mod	laserio	laserio	laserio	激光传输	LaserIO,管道
+mod	modular-routers	modular-routers	modularrouters	模块化路由器	Modular Routers
+mod	xnet	xnet	xnet	XNet 网络	XNet,管道
+mod	rftools-base	rftools-base	rftoolsbase	RF工具基础	RFTools Base
+mod	rftools-builder	rftools-builder	rftoolsbuilder	RF工具建筑	RFTools Builder
+mod	rftools-power	rftools-power	rftoolspower	RF工具电力	RFTools Power
+mod	rftools-utility	rftools-utility	rftoolsutility	RF工具实用	RFTools Utility
+mod	integrated-dynamics	integrated-dynamics	integrateddynamics	动态联合	Integrated Dynamics,ID
+mod	pneumaticcraft-repressurized	pneumaticcraft-repressurized	pneumaticcraft	气动工艺 · 重压	PneumaticCraft: Repressurized
+mod	gregtechceu-modern	gregtechceu-modern	gtceu	格雷科技现代版	GregTech CEu Modern,GTCEu,格雷
+mod	ad-astra	ad-astra	ad_astra	星际探索	Ad Astra,太空,火箭
+mod	cc-tweaked	cc-tweaked	computercraft	电脑工艺	CC: Tweaked,ComputerCraft
+mod	sophisticated-backpacks	sophisticated-backpacks	sophisticatedbackpacks	精妙背包	Sophisticated Backpacks,背包
+mod	sophisticated-storage	sophisticated-storage	sophisticatedstorage	精妙存储	Sophisticated Storage,箱子
+mod	sophisticated-core	sophisticated-core	sophisticatedcore	精妙核心	Sophisticated Core,前置
+mod	storage-drawers	storage-drawers	storagedrawers	抽屉	Storage Drawers,存储抽屉
+mod	functional-storage	functional-storage	functionalstorage	功能性存储	Functional Storage,抽屉
+mod	iron-chests	iron-chests	ironchest	更多箱子	Iron Chests,铁箱子
+mod	toms-storage	toms-storage	toms_storage	汤姆的简易存储	Tom's Simple Storage,存储
+mod	travelersbackpack	travelersbackpack	travelersbackpack	旅行者背包	Traveler's Backpack,背包
+mod	building-gadgets	building-gadgets	buildinggadgets,buildinggadgets2	建筑小帮手	Building Gadgets
+mod	framedblocks	framedblocks	framedblocks	框架方块	FramedBlocks
+mod	chisels-and-bits	chisels-and-bits	chiselsandbits	凿子与比特	Chisels & Bits
+mod	effortless-building	effortless-building	effortlessbuilding	轻松建筑	Effortless Building
+mod	modern-industrialization	modern-industrialization	modern_industrialization	现代工业化	Modern Industrialization,MI
+mod	tech-reborn	tech-reborn	techreborn	科技复兴	Tech Reborn,TR
+mod	botany-pots	botany-pots	botanypots	植物盆栽	Botany Pots
+mod	mystical-agriculture	mystical-agriculture	mysticalagriculture	神秘农业	Mystical Agriculture
+mod	productivebees	productivebees	productivebees	资源蜜蜂	Productive Bees
+mod	hostile-neural-networks	hostile-neural-networks	hostilenetworks	敌对神经网络	Hostile Neural Networks,HNN
+mod	mob-grinding-utils	mob-grinding-utils	mob_grinding_utils	刷怪实用工具	Mob Grinding Utils
+mod	dark-utilities	dark-utilities	darkutils	黑暗实用设备	Dark Utilities
+mod	dank-storage	dank-storage	dankstorage	Dank 存储	Dank Storage
+mod	wireless-chargers	wireless-chargers	wirelesschargers	无线充电器	Wireless Chargers
+mod	entangled	entangled	entangled	量子纠缠	Entangled
+mod	ender-storage-1-8	ender-storage-1-8	enderstorage	末影存储	Ender Storage
+mod	chicken-chunks-1-8	chicken-chunks-1-8	chickenchunks	鸡块区块加载	ChickenChunks
+mod	compact-machines	compact-machines	compactmachines	压缩空间	Compact Machines
+mod	draconic-evolution	draconic-evolution	draconicevolution	龙之研究	Draconic Evolution,DE
+mod	avaritia	avaritia-1-10,avaritia-neo	avaritia	无尽贪婪	Avaritia
+
+# ==================== 魔法 / 冒险 / 生物 / 维度 / 武器 ====================
+mod	botania	botania	botania	植物魔法	Botania,植魔
+mod	ars-nouveau	ars-nouveau	ars_nouveau	新生魔艺	Ars Nouveau,魔法
+mod	blood-magic	blood-magic	bloodmagic	血魔法	Blood Magic
+mod	occultism	occultism	occultism	神秘学	Occultism,恶魔
+mod	irons-spells-n-spellbooks	irons-spells-n-spellbooks	irons_spellbooks	Iron 的法术与魔法书	Iron's Spells 'n Spellbooks,魔法
+mod	forbidden-arcanus	forbidden-arcanus	forbidden_arcanus	禁忌与奥秘	Forbidden and Arcanus
+mod	malum	malum	malum	Malum 灵能魔法	Malum
+mod	hex-casting	hex-casting	hexcasting	咒法学	Hex Casting
+mod	apotheosis	apotheosis	apotheosis	神化	Apotheosis,附魔,刷怪笼
+mod	apothic-attributes	apothic-attributes	attributeslib	神化属性	Apothic Attributes
+mod	the-twilight-forest	the-twilight-forest	twilightforest	暮色森林	The Twilight Forest,维度
+mod	aether	aether	aether	天境	The Aether,以太,维度
+mod	blue-skies	blue-skies	blue_skies	蔚蓝浩空	Blue Skies,维度
+mod	the-undergarden	the-undergarden	undergarden	深暗之园	The Undergarden,维度
+mod	the-bumblezone-forge	the-bumblezone-forge,the-bumblezone-fabric	the_bumblezone	黄蜂领域	The Bumblezone,蜜蜂维度
+mod	deeperdarker	deeperdarker	deeperdarker	幽匿维度	Deeper and Darker,深暗
+mod	alexs-mobs	alexs-mobs	alexsmobs	Alex 的生物	Alex's Mobs,生物
+mod	alexs-caves	alexs-caves	alexscaves	Alex 的洞穴	Alex's Caves,洞穴
+mod	ice-and-fire-dragons	ice-and-fire-dragons	iceandfire	冰与火之歌	Ice and Fire,冰火传说,龙
+mod	l_enders-cataclysm	l_enders-cataclysm	cataclysm	灾变	L_Ender's Cataclysm,Boss
+mod	mowzies-mobs	mowzies-mobs	mowziesmobs	Mowzie 的生物	Mowzie's Mobs,Boss
+mod	bosses-of-mass-destruction	bosses-of-mass-destruction,bosses-of-mass-destruction-forge	bosses_of_mass_destruction	毁灭之王	Bosses of Mass Destruction,Boss
+mod	mutant-monsters	mutant-monsters	mutantmonsters	突变怪物	Mutant Monsters
+mod	born-in-chaos	born-in-chaos	born_in_chaos_v1	混沌而生	Born in Chaos
+mod	artifacts	artifacts	artifacts	奇异饰品	Artifacts,饰品
+mod	relics-mod	relics-mod	relics	遗物	Relics,饰品
+mod	enigmatic-legacy	enigmatic-legacy	enigmaticlegacy	神秘遗物	Enigmatic Legacy,七咒之戒
+mod	simply-swords	simply-swords	simplyswords	简易刀剑	Simply Swords,武器
+mod	better-combat	better-combat-by-daedelus	bettercombat	更好的战斗	Better Combat,战斗动作
+mod	epic-fight	epic-fight-mod	epicfight	史诗战斗	Epic Fight,战斗
+mod	slashblade-resharped	slashblade-resharped,slashblade	slashblade	拔刀剑	SlashBlade,武器
+mod	tinkers-construct	tinkers-construct	tconstruct	匠魂	Tinkers' Construct,工具
+mod	tetra	tetra	tetra	Tetra 工具	Tetra,工具
+mod	silent-gear	silent-gear	silentgear	沉默齿轮	Silent Gear,工具
+mod	spartan-weaponry	spartan-weaponry	spartanweaponry	斯巴达武器	Spartan Weaponry
+mod	spartan-shields	spartan-shields	spartanshields	斯巴达盾牌	Spartan Shields
+mod	immersive-armors	immersive-armors	immersive_armors	沉浸盔甲	Immersive Armors
+mod	touhou-little-maid	touhou-little-maid	touhou_little_maid	车万女仆	Touhou Little Maid,女仆
+mod	cobblemon	cobblemon	cobblemon	方块宝可梦	Cobblemon,宝可梦
+mod	minecolonies	minecolonies	minecolonies	模拟殖民地	MineColonies,村庄
+mod	minecraft-comes-alive-reborn	minecraft-comes-alive-reborn	mca	模拟人生重生	MCA Reborn,村民
+mod	guard-villagers	guard-villagers	guardvillagers	警卫村民	Guard Villagers
+mod	easy-villagers	easy-villagers	easy_villagers	简易村民	Easy Villagers,村民交易
+mod	origins	origins	origins	起源	Origins,种族
+mod	mythic-mounts	mythic-mounts	mythicmounts	神话坐骑	Mythic Mounts
+mod	naturalist	naturalist	naturalist	自然主义者	Naturalist,动物
+mod	friends-and-foes	friends-and-foes,friends-and-foes-forge	friendsandfoes	朋友与敌人	Friends&Foes
+mod	creeper-overhaul	creeper-overhaul	creeperoverhaul	苦力怕革新	Creeper Overhaul
+mod	enderman-overhaul	enderman-overhaul	endermanoverhaul	末影人革新	Enderman Overhaul
+mod	goblin-traders	goblin-traders	goblintraders	哥布林商人	Goblin Traders
+mod	aquamirae	aquamirae	aquamirae	海灵物语	Aquamirae
+mod	twilight-delight	twilight-delight	twilightdelight	暮色乐事	Twilight Delight
+mod	majruszs-difficulty	majruszs-progressive-difficulty	majruszsdifficulty	渐进式难度	Majrusz's Progressive Difficulty
+mod	scaling-health	scaling-health	scalinghealth	生命值成长	Scaling Health
+mod	first-aid	first-aid	firstaid	急救	First Aid,部位血量
+mod	paragliders	paragliders	paragliders	滑翔伞	Paragliders
+mod	grappling-hook-mod	grappling-hook-mod	grapplemod	抓钩	Grappling Hook Mod
+mod	torchmaster	torchmaster	torchmaster	火把大师	Torchmaster,巨型火把
+mod	construction-wand	construction-wand	constructionwand	建筑之杖	Construction Wand
+mod	comforts	comforts	comforts	舒适用品	Comforts,睡袋,吊床
+mod	backpacked	backpacked	backpacked	背包	Backpacked
+
+# ==================== 世界生成 / 地形 / 结构 / 农业 / 装饰 ====================
+mod	biomes-o-plenty	biomes-o-plenty	biomesoplenty	超多生物群系	Biomes O' Plenty,BOP,群系
+mod	oh-the-biomes-youll-go	oh-the-biomes-youll-go	byg	你将去的生物群系	Oh The Biomes You'll Go,BYG,群系
+mod	oh-the-biomes-weve-gone	oh-the-biomes-weve-gone	biomeswevegone	我们去过的生物群系	Oh The Biomes We've Gone,BWG,群系
+mod	terralith	terralith	terralith	Terralith 地形	Terralith,地形生成
+mod	tectonic	tectonic	tectonic	板块构造	Tectonic,地形生成
+mod	incendium	incendium	incendium	燃烬下界	Incendium,下界地形
+mod	nullscape	nullscape	nullscape	虚无末地	Nullscape,末地地形
+mod	regions-unexplored	regions-unexplored	regions_unexplored	未探索的区域	Regions Unexplored,群系
+mod	yungs-api	yungs-api	yungsapi	YUNG 的 API	YUNG's API,前置
+mod	yungs-better-dungeons	yungs-better-dungeons	betterdungeons	YUNG 的地牢优化	YUNG's Better Dungeons
+mod	yungs-better-mineshafts	yungs-better-mineshafts	bettermineshafts	YUNG 的废弃矿井优化	YUNG's Better Mineshafts
+mod	yungs-better-strongholds	yungs-better-strongholds	betterstrongholds	YUNG 的要塞优化	YUNG's Better Strongholds
+mod	yungs-better-desert-temples	yungs-better-desert-temples	betterdeserttemples	YUNG 的沙漠神殿优化	YUNG's Better Desert Temples
+mod	yungs-better-jungle-temples	yungs-better-jungle-temples	betterjungletemples	YUNG 的丛林神庙优化	YUNG's Better Jungle Temples
+mod	yungs-better-ocean-monuments	yungs-better-ocean-monuments	betteroceanmonuments	YUNG 的海底神殿优化	YUNG's Better Ocean Monuments
+mod	yungs-better-witch-huts	yungs-better-witch-huts	betterwitchhuts	YUNG 的女巫小屋优化	YUNG's Better Witch Huts
+mod	yungs-better-nether-fortresses	yungs-better-nether-fortresses	betterfortresses	YUNG 的下界要塞优化	YUNG's Better Nether Fortresses
+mod	yungs-better-end-island	yungs-better-end-island	betterendisland	YUNG 的末地主岛优化	YUNG's Better End Island
+mod	yungs-bridges	yungs-bridges	yungsbridges	YUNG 的桥梁	YUNG's Bridges
+mod	when-dungeons-arise	when-dungeons-arise	dungeons_arise	当地下城出现	When Dungeons Arise,结构
+mod	towns-and-towers	towns-and-towers	t_and_t	城镇与塔楼	Towns and Towers,村庄结构
+mod	structory	structory	structory	结构建筑	Structory,结构
+mod	ctov	choice-theorems-overhauled-village	ctov	村庄大修	ChoiceTheorem's Overhauled Village,CTOV
+mod	dungeons-and-taverns	dungeons-and-taverns	nova_structures	地牢与酒馆	Dungeons and Taverns,结构
+mod	repurposed-structures-forge	repurposed-structures,repurposed-structures-fabric	repurposed_structures	结构变体	Repurposed Structures
+mod	better-end	betterend	betterend	更好的末地	BetterEnd,末地
+mod	better-nether	betternether	betternether	更好的下界	BetterNether,下界
+mod	farmers-delight	farmers-delight	farmersdelight	农夫乐事	Farmer's Delight,料理,农业
+mod	farmers-delight-refabricated	farmers-delight-refabricated		农夫乐事 · Fabric重制	Farmer's Delight Refabricated
+mod	nethers-delight	nethers-delight	nethersdelight	下界乐事	Nether's Delight
+mod	ends-delight	ends-delight	ends_delight	末地乐事	End's Delight
+mod	oceans-delight	oceans-delight	oceansdelight	海洋乐事	Ocean's Delight
+mod	croptopia	croptopia	croptopia	作物乌托邦	Croptopia,农业
+mod	pams-harvestcraft-2-crops	pams-harvestcraft-2-crops	pamhc2crops	潘马斯农场2 · 作物	Pam's HarvestCraft 2
+mod	pams-harvestcraft-2-food-core	pams-harvestcraft-2-food-core	pamhc2foodcore	潘马斯农场2 · 食物核心	Pam's HarvestCraft 2 Food Core
+mod	serene-seasons	serene-seasons	sereneseasons	静谧四季	Serene Seasons,季节
+mod	tough-as-nails	tough-as-nails	toughasnails	意志坚定	Tough As Nails,口渴,体温
+mod	cold-sweat	cold-sweat	cold_sweat	冷汗	Cold Sweat,体温
+mod	macaws-bridges	macaws-bridges	mcwbridges	Macaw 的桥梁	Macaw's Bridges,建筑
+mod	macaws-doors	macaws-doors	mcwdoors	Macaw 的门	Macaw's Doors,建筑
+mod	macaws-fences-and-walls	macaws-fences-and-walls	mcwfences	Macaw 的栅栏与墙	Macaw's Fences and Walls
+mod	macaws-furniture	macaws-furniture	mcwfurnitures	Macaw 的家具	Macaw's Furniture
+mod	macaws-lights-and-lamps	macaws-lights-and-lamps	mcwlights	Macaw 的灯具	Macaw's Lights and Lamps
+mod	macaws-roofs	macaws-roofs	mcwroofs	Macaw 的屋顶	Macaw's Roofs
+mod	macaws-trapdoors	macaws-trapdoors	mcwtrpdoors	Macaw 的活板门	Macaw's Trapdoors
+mod	macaws-windows	macaws-windows	mcwwindows	Macaw 的窗户	Macaw's Windows
+mod	mrcrayfish-furniture-mod	mrcrayfish-furniture-mod	cfm	MrCrayfish 的家具	MrCrayfish's Furniture Mod
+mod	handcrafted	handcrafted	handcrafted	精巧家具	Handcrafted,装饰
+mod	chipped	chipped	chipped	精雕细琢	Chipped,建筑方块
+mod	supplementaries	supplementaries	supplementaries	锦致装饰	Supplementaries,装饰
+mod	quark	quark	quark	夸克	Quark,原版增强
+mod	decorative-blocks	decorative-blocks	decorative_blocks	装饰方块	Decorative Blocks
+mod	another-furniture	another-furniture	another_furniture	另一种家具	Another Furniture
+mod	security-craft	security-craft	securitycraft	安全工艺	SecurityCraft,防盗
+mod	openblocks-elevator	openblocks-elevator	elevatorid	电梯方块	OpenBlocks Elevator
+mod	rechiseled	rechiseled	rechiseled	重凿	Rechiseled,建筑方块
+mod	amendments	amendments	amendments	修缮补遗	Amendments
+mod	immersive-paintings	immersive-paintings	immersive_paintings	沉浸画作	Immersive Paintings
+mod	display-delight	display-delight	displaydelight	展示乐事	Display Delight
+mod	small-ships	small-ships	smallships	小型船只	Small Ships,帆船
+mod	immersive-aircraft	immersive-aircraft	immersive_aircraft	沉浸飞机	Immersive Aircraft,飞机
+mod	automobility	automobility	automobility	自动化载具	Automobility,汽车
+mod	just-enough-beacons	just-enough-beacons	justenoughbeacons	信标信息	Just Enough Beacons
+mod	right-click-harvest	right-click-harvest	rightclickharvest	右键收获	RightClickHarvest,农业
+
+# ==================== 光影（Shader） ====================
+shader	complementary-reimagined	complementary-reimagined		互补光影 · 重制版	Complementary Reimagined,光影,互补
+shader	complementary-unbound	complementary-unbound		互补光影 · 解放版	Complementary Unbound,光影,互补
+shader	bsl-shaders	bsl-shaders		BSL 光影	BSL Shaders,光影
+shader	seus-renewed	seus-renewed		SEUS 重制版光影	SEUS Renewed,光影
+shader	sildurs-vibrant-shaders	sildurs-vibrant-shaders		Sildur 的鲜艳光影	Sildur's Vibrant Shaders,光影
+shader	solas-shader	solas-shader		Solas 光影	Solas Shader,光影
+shader	makeup-ultra-fast-shaders	makeup-ultra-fast-shaders		MakeUp 超快光影	MakeUp - Ultra Fast,低配光影
+shader	bliss-shader	bliss-shader		Bliss 光影	Bliss Shader,遥远地平线光影
+shader	photon-shader	photon-shader		光子光影	Photon Shader,光影
+shader	rethinking-voxels	rethinking-voxels		体素重构光影	Rethinking Voxels,光线追踪
+shader	insanity-shader	insanity-shader		疯狂恐怖光影	Insanity Shader,恐怖光影
+shader	nostalgia-shader	nostalgia-shader		怀旧光影	Nostalgia Shader,光影
+shader	super-duper-vanilla	super-duper-vanilla		超级原版光影	Super Duper Vanilla,光影
+shader	kappa-shader	kappa-shader		Kappa 光影	Kappa Shader,光影
+shader	chocapic13-shaders	chocapic13-shaders		Chocapic13 光影	Chocapic13' Shaders,光影
+shader	mellow	mellow-shader		柔和光影	Mellow,低配光影
+shader	miniature-shader	miniature-shader		微缩低配光影	Miniature Shader,低配光影
+shader	tea-shaders	tea-shaders		Tea 光影	Tea Shaders,光影
+shader	astra-lex	astralex-shader-bsl-edit		AstraLex 光影	AstraLex,BSL修改版
+
+# ==================== 资源包（ResourcePack） ====================
+resourcepack	fresh-animations	fresh-animations		鲜活动画	Fresh Animations,生物动画
+resourcepack	faithful-32x	faithful-32x		忠实材质 32x	Faithful 32x,高清原版
+resourcepack	faithful-64x	faithful-64x		忠实材质 64x	Faithful 64x,高清原版
+resourcepack	bare-bones	bare-bones-texture-pack		极简材质	Bare Bones,宣传片材质
+resourcepack	stay-true	stay-true		保持原味	Stay True,原版增强
+resourcepack	default-dark-mode	default-dark-mode		默认深色界面	Default Dark Mode,暗黑UI
+resourcepack	3d-crops	3d-crops-revamped		3D 作物	3D Crops
+resourcepack	visible-ores	visible-ores		发光矿物	Visible Ores,矿石高亮
+resourcepack	low-on-fire	low-on-fire		低火焰遮挡	Low On Fire
+resourcepack	fullbright-ub	fullbright-ub		永久夜视	Fullbright UB,高亮
+resourcepack	fancy-guis-overhaul	fancy-guis-overhaul		精致界面重制	Fancy GUI Overhaul
+resourcepack	mandalas-gui-dark-mode	mandalas-gui-dark-mode		曼陀罗深色界面	Mandalas GUI Dark Mode
+resourcepack	xalis-enhanced-vanilla	xalis-enhanced-vanilla		Xali 增强原版	xali's Enhanced Vanilla
+resourcepack	reimagined-gui-dark	reimagined-gui-dark		重制深色 GUI	Reimagined GUI Dark
+
+# ==================== 整合包（Modpack） ====================
+modpack	fabulously-optimized	fabulously-optimized		极佳优化	Fabulously Optimized,FO,优化整合包
+modpack	simply-optimized	simply-optimized		极致优化	Simply Optimized,优化整合包
+modpack	all-the-mods-9	all-the-mods-9		All the Mods 9	ATM9,大型科技魔法整合包
+modpack	all-the-mods-10	all-the-mods-10		All the Mods 10	ATM10,大型科技魔法整合包
+modpack	rlcraft	rlcraft		RLCraft 真实生存	RLCraft,硬核整合包
+modpack	better-mc-forge	better-mc-forge-bmc4		更好的 Minecraft	Better MC,BMC,冒险整合包
+modpack	dawncraft	dawncraft		黎明之工艺	DawnCraft,魂系RPG
+modpack	prominence-2-rpg	prominence-2-rpg		卓越 II · RPG	Prominence II,RPG整合包
+modpack	create-above-and-beyond	create-above-and-beyond		机械动力 · 超越	Create: Above and Beyond
+modpack	skyfactory-4	skyfactory-4		空岛工厂 4	SkyFactory 4,空岛
+modpack	stoneblock-3	ftb-stoneblock-3		石头世界 3	StoneBlock 3,FTB
+modpack	vault-hunters-third-edition	vault-hunters-1-18-2		宝藏猎人 3	Vault Hunters
+modpack	deceasedcraft	deceasedcraft		亡者工艺	DeceasedCraft,丧尸末日
+modpack	all-of-fabric-7	all-of-fabric-7		All of Fabric 7	AOF7,Fabric整合包
+modpack	adrenaline	adrenaline		肾上腺素优化	Adrenaline,优化整合包
+modpack	additive	additive		加法优化	Additive,优化整合包
+modpack	bigchadguys-plus	bigchadguys-plus		大猛男整合包+	BigChadGuys Plus,BCG,宝可梦
+modpack	cobblemon-official-modpack	cobblemon-fabric		方块宝可梦官方包	Cobblemon Official
+
+# ==================== 数据包（DataPack） ====================
+datapack	terralith	terralith		Terralith 地形数据包	Terralith,地形
+datapack	incendium	incendium		燃烬下界数据包	Incendium,下界
+datapack	nullscape	nullscape		虚无末地数据包	Nullscape,末地
+datapack	tectonic	tectonic		板块构造数据包	Tectonic,地形
+datapack	dungeons-and-taverns	dungeons-and-taverns		地牢与酒馆数据包	Dungeons and Taverns,结构
+datapack	veinminer	veinminer		连锁挖矿数据包	Veinminer,连锁挖掘
+datapack	timber	timber-datapack		伐木数据包	Timber,砍树
+datapack	graves	graves-datapack		墓碑数据包	Graves
