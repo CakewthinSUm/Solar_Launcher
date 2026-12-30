@@ -5,6 +5,7 @@ using Solar.Core.Content;
 using Solar.Core.Java;
 using Solar.Core.Launch;
 using Solar.Core.Modpacks;
+using Solar.Core.Mods;
 using Solar.Core.Paths;
 using Solar.Core.Updates;
 using Solar.Core.Versions;
@@ -46,6 +47,7 @@ public sealed class ServiceRegistrationTests : IDisposable
         Assert.NotNull(provider.GetRequiredService<IContentManager>());
         Assert.NotNull(provider.GetRequiredService<IContentMetadataReader>());
         Assert.NotNull(provider.GetRequiredService<IContentOnlineLookupService>());
+        Assert.NotNull(provider.GetRequiredService<IModTranslationService>());
         Assert.NotNull(provider.GetRequiredService<IContentUpdateService>());
         Assert.NotNull(provider.GetRequiredService<IUpdateService>());
     }

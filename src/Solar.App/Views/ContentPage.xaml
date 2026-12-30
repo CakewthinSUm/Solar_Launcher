@@ -384,6 +384,14 @@
                                         VerticalAlignment="Center"
                                         Orientation="Horizontal"
                                         Spacing="6">
+                                        <TextBlock
+                                            MaxWidth="240"
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="{x:Bind OriginalTitle, Mode=OneWay}"
+                                            TextTrimming="CharacterEllipsis"
+                                            Visibility="{x:Bind HasOriginalTitle, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                                         <Border
                                             Padding="6,1"
                                             VerticalAlignment="Center"

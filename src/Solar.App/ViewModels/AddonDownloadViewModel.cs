@@ -30,24 +30,24 @@ public sealed record AddonSectionInfo(
     [
         new(DownloadSection.Mod, ModProjectType.Mod, "mod",
             "Mod", "从 Modrinth 与 CurseForge 搜索，直接装进版本的 mods 目录",
-            "搜索 Mod（英文名或原名，例如 sodium）",
-            "没有找到匹配的 Mod。搜索只认英文名或原名，试试更短的关键词。"),
+            "搜索 Mod（支持中文译名或英文名，例如 钠 / 机械动力 / sodium）",
+            "没有找到匹配的 Mod。可以试试常用中文译名、别名或英文原名。"),
         new(DownloadSection.Shaders, ModProjectType.Shader, "shaders",
             "光影", "安装到版本的 shaderpacks 目录；需要 Iris 或 OptiFine 才能生效",
-            "搜索光影（英文名或原名，例如 complementary）",
-            "没有找到匹配的光影。搜索只认英文名或原名，试试更短的关键词。"),
+            "搜索光影（支持中文译名或英文名，例如 互补光影 / complementary）",
+            "没有找到匹配的光影。可以试试常用中文译名或英文原名。"),
         new(DownloadSection.Modpacks, ModProjectType.Modpack, "modpacks",
             "整合包", "一键安装整合包：自动创建独立版本，并把包里的文件全部下好",
-            "搜索整合包（英文名或原名，例如 fabulously optimized）",
-            "没有找到匹配的整合包。搜索只认英文名或原名，试试更短的关键词。"),
+            "搜索整合包（支持中文译名或英文名，例如 极佳优化 / fabulously optimized）",
+            "没有找到匹配的整合包。可以试试常用中文译名或英文原名。"),
         new(DownloadSection.ResourcePacks, ModProjectType.ResourcePack, "resourcepacks",
             "资源包", "安装到版本的 resourcepacks 目录，替换贴图、字体与音效",
-            "搜索资源包（英文名或原名，例如 fresh animations）",
-            "没有找到匹配的资源包。搜索只认英文名或原名，试试更短的关键词。"),
+            "搜索资源包（支持中文译名或英文名，例如 鲜活动画 / fresh animations）",
+            "没有找到匹配的资源包。可以试试常用中文译名或英文原名。"),
         new(DownloadSection.DataPacks, ModProjectType.DataPack, "datapacks",
             "数据包", "安装到某个存档的 datapacks 目录，扩展原版玩法",
-            "搜索数据包（英文名或原名，例如 veinminer）",
-            "没有找到匹配的数据包。搜索只认英文名或原名，试试更短的关键词。"),
+            "搜索数据包（支持中文译名或英文名，例如 连锁挖矿 / veinminer）",
+            "没有找到匹配的数据包。可以试试常用中文译名或英文原名。"),
     ];
 
     public static AddonSectionInfo FromKey(string? key) =>
@@ -59,13 +59,17 @@ public sealed partial class AddonCardViewModel(ModProject project) : ObservableO
 {
     public ModProject Project { get; } = project;
 
-    public string Title => Project.Title;
+    public string Title => ModDisplay.PrimaryTitle(Project.ChineseName, Project.Title);
+
+    public string OriginalTitle => ModDisplay.SecondaryOriginalTitle(Project.ChineseName, Project.Title);
+
+    public bool HasOriginalTitle => !string.IsNullOrEmpty(OriginalTitle);
 
     public string Summary => string.IsNullOrWhiteSpace(Project.Summary) ? "（没有简介）" : Project.Summary;
 
     public string IconUrl => Project.IconUrl ?? "";
 
-    public string Initial => ModDisplay.Initial(Project.Title);
+    public string Initial => ModDisplay.Initial(Title);
 
     public string DownloadsText => ModDisplay.Downloads(Project.Downloads);
 

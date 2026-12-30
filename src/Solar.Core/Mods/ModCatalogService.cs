@@ -10,7 +10,8 @@ namespace Solar.Core.Mods;
 public sealed class ModCatalogService(
     IEnumerable<IModCatalog> catalogs,
     ILogger<ModCatalogService> logger,
-    ModCache? cache = null) : IModCatalogService
+    ModCache? cache = null,
+    IModTranslationService? translations = null) : IModCatalogService
 {
     /// <summary>跨源去重允许的更新时间差。两个源的收录时间常有几天出入。</summary>
     private static readonly TimeSpan DedupWindow = TimeSpan.FromDays(7);
@@ -37,24 +38,159 @@ public sealed class ModCatalogService(
         var cacheKey = BuildSearchCacheKey(query);
         if (cache?.ReadSearch(cacheKey) is { } cached)
         {
-            return cached;
+            return EnrichPage(cached);
         }
 
+        // 中文关键词搜索：先从本地译名库映射到英文关键词再查上游，命中词条置顶
+        if (translations is not null && translations.ContainsCjk(query.Text))
+        {
+            var chineseMatches = translations.SearchChinese(query.Text, query.Type, maxResults: 10);
+            if (chineseMatches.Count > 0)
+            {
+                var translatedPage = await SearchByChineseAsync(targets, query, chineseMatches, ct)
+                    .ConfigureAwait(false);
+                if (translatedPage.FailedSources.Count == 0)
+                {
+                    cache?.WriteSearch(cacheKey, translatedPage);
+                }
+
+                return translatedPage;
+            }
+        }
+
+        var take = Math.Max(1, query.Limit);
+        var page = await SearchTargetsRawAsync(targets, query, take, partialProgress, ct).ConfigureAwait(false);
+
+        if (page.FailedSources.Count == 0)
+        {
+            cache?.WriteSearch(cacheKey, page);
+        }
+
+        return page;
+    }
+
+    private async Task<ModSearchPage> SearchByChineseAsync(
+        IReadOnlyList<IModCatalog> targets,
+        ModSearchQuery query,
+        IReadOnlyList<ModTranslationMatch> chineseMatches,
+        CancellationToken ct)
+    {
+        var take = Math.Max(1, query.Limit);
+        var maxTerms = query.Offset > 0 ? 1 : 3;
+        var terms = chineseMatches
+            .Select(m => m.Entry.PrimarySearchTerm)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(maxTerms)
+            .ToList();
+
+        if (terms.Count == 0)
+        {
+            return await SearchTargetsRawAsync(targets, query, take, partialProgress: null, ct).ConfigureAwait(false);
+        }
+
+        var tasks = terms
+            .Select(term => SearchTermSafelyAsync(targets, query with { Text = term }, take, ct))
+            .ToList();
+
+        var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+        var succeeded = results.Where(r => r.Page is not null).ToList();
+        if (succeeded.Count == 0)
+        {
+            var firstError = results.Select(r => r.Error).FirstOrDefault(e => e is not null);
+            throw firstError ?? new InvalidOperationException("所有 Mod 源都不可用。");
+        }
+
+        var failedSources = succeeded
+            .SelectMany(r => r.Page!.FailedSources)
+            .Distinct()
+            .ToList();
+
+        var merged = Deduplicate(succeeded.SelectMany(r => r.Page!.Items))
+            .Select(Enrich)
+            .ToList();
+
+        IEnumerable<ModProject> ordered;
+        if (query.Offset == 0)
+        {
+            var matchedScores = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var match in chineseMatches)
+            {
+                var key = $"{(int)match.Entry.ProjectType}|{match.Entry.ChineseName}";
+                if (!matchedScores.TryGetValue(key, out var existing) || match.Score > existing)
+                {
+                    matchedScores[key] = match.Score;
+                }
+            }
+
+            ordered = merged
+                .Select((project, idx) => (Project: project, Index: idx, Score: LookupMatchedScore(project, matchedScores)))
+                .OrderByDescending(x => x.Score > 0 ? 1 : 0)
+                .ThenByDescending(x => x.Score)
+                .ThenByDescending(x => x.Score > 0 ? x.Project.Downloads : 0)
+                .ThenBy(x => x.Index)
+                .Select(x => x.Project);
+        }
+        else
+        {
+            ordered = OrderProjects(merged, query.Sort);
+        }
+
+        return new ModSearchPage
+        {
+            Items = ordered.Take(take).ToList(),
+            TotalHits = succeeded.Max(r => r.Page!.TotalHits),
+            Offset = query.Offset,
+            Limit = query.Limit,
+            FailedSources = failedSources,
+        };
+    }
+
+    private int LookupMatchedScore(ModProject project, Dictionary<string, int> matchedScores)
+    {
+        var entry = translations?.FindForProject(project);
+        if (entry is null)
+        {
+            return 0;
+        }
+
+        var key = $"{(int)entry.ProjectType}|{entry.ChineseName}";
+        return matchedScores.TryGetValue(key, out var score) ? score : 0;
+    }
+
+    private async Task<(ModSearchPage? Page, Exception? Error)> SearchTermSafelyAsync(
+        IReadOnlyList<IModCatalog> targets,
+        ModSearchQuery query,
+        int take,
+        CancellationToken ct)
+    {
+        try
+        {
+            var page = await SearchTargetsRawAsync(targets, query, take, partialProgress: null, ct).ConfigureAwait(false);
+            return (page, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "中文映射关键词 {Term} 搜索失败", query.Text);
+            return (null, ex);
+        }
+    }
+
+    private async Task<ModSearchPage> SearchTargetsRawAsync(
+        IReadOnlyList<IModCatalog> targets,
+        ModSearchQuery query,
+        int take,
+        IProgress<ModSearchPage>? partialProgress,
+        CancellationToken ct)
+    {
         // 单源查询不需要合并，直接返回，省掉去重开销
         if (targets.Count == 1)
         {
-            var singlePage = await targets[0].SearchAsync(query, ct).ConfigureAwait(false);
-            if (singlePage.FailedSources.Count == 0)
-            {
-                cache?.WriteSearch(cacheKey, singlePage);
-            }
-
-            return singlePage;
+            return EnrichPage(await targets[0].SearchAsync(query, ct).ConfigureAwait(false));
         }
 
         // 两个源各自并发拉一页，先完成的一方立即通过 partialProgress 上报，
         // 避免慢源阻塞界面等待；全部完成后再合并去重。
-        var take = Math.Max(1, query.Limit);
         var pending = targets.Select(c => SearchSafelyAsync(c, query with { Limit = take }, ct)).ToList();
         var completed = new List<(ModSource Source, ModSearchPage? Page, Exception? Error)>(targets.Count);
 
@@ -67,7 +203,7 @@ public sealed class ModCatalogService(
 
             if (partialProgress is not null && pending.Count > 0 && result.Page is not null)
             {
-                partialProgress.Report(BuildMergedPage(query, take, completed, includeFailed: false));
+                partialProgress.Report(EnrichPage(BuildMergedPage(query, take, completed, includeFailed: false)));
             }
         }
 
@@ -79,17 +215,10 @@ public sealed class ModCatalogService(
             throw first ?? new InvalidOperationException("所有 Mod 源都不可用。");
         }
 
-        var page = BuildMergedPage(query, take, completed, includeFailed: true);
-
-        if (page.FailedSources.Count == 0)
-        {
-            cache?.WriteSearch(cacheKey, page);
-        }
-
-        return page;
+        return EnrichPage(BuildMergedPage(query, take, completed, includeFailed: true));
     }
 
-    private static ModSearchPage BuildMergedPage(
+    private ModSearchPage BuildMergedPage(
         ModSearchQuery query,
         int take,
         IReadOnlyList<(ModSource Source, ModSearchPage? Page, Exception? Error)> results,
@@ -101,15 +230,7 @@ public sealed class ModCatalogService(
             : [];
 
         var merged = Deduplicate(succeeded.SelectMany(r => r.Page!.Items));
-        var ordered = query.Sort switch
-        {
-            ModSort.Updated => merged.OrderByDescending(p => p.UpdatedAt),
-            ModSort.Newest => merged.OrderByDescending(p => p.UpdatedAt),
-            ModSort.Downloads => merged.OrderByDescending(p => p.Downloads),
-            // Relevance：保留各源原始相关性顺序，仅在下载量相近/合并后保持稳定；若两源并存则按下载量作兜底排序
-            _ => merged.OrderByDescending(p => p.Downloads),
-        };
-        var items = ordered
+        var items = OrderProjects(merged, query.Sort)
             .Take(take)
             .ToList();
 
@@ -125,8 +246,60 @@ public sealed class ModCatalogService(
         };
     }
 
-    public Task<ModProject> GetProjectAsync(ModSource source, string projectId, CancellationToken ct = default) =>
-        Catalog(source).GetProjectAsync(projectId, ct);
+    private static IEnumerable<ModProject> OrderProjects(IEnumerable<ModProject> projects, ModSort sort) =>
+        sort switch
+        {
+            ModSort.Updated => projects.OrderByDescending(p => p.UpdatedAt),
+            ModSort.Newest => projects.OrderByDescending(p => p.UpdatedAt),
+            ModSort.Downloads => projects.OrderByDescending(p => p.Downloads),
+            // Relevance：保留各源原始相关性顺序，仅在下载量相近/合并后保持稳定；若两源并存则按下载量作兜底排序
+            _ => projects.OrderByDescending(p => p.Downloads),
+        };
+
+    private ModProject Enrich(ModProject project)
+    {
+        if (translations is null || !string.IsNullOrWhiteSpace(project.ChineseName))
+        {
+            return project;
+        }
+
+        var entry = translations.FindForProject(project);
+        if (entry is null)
+        {
+            return project;
+        }
+
+        return project with
+        {
+            ChineseName = entry.ChineseName,
+            McModId = project.McModId ?? entry.McModId,
+        };
+    }
+
+    private ModSearchPage EnrichPage(ModSearchPage page)
+    {
+        if (translations is null || page.Items.Count == 0)
+        {
+            return page;
+        }
+
+        List<ModProject>? updated = null;
+        for (var i = 0; i < page.Items.Count; i++)
+        {
+            var original = page.Items[i];
+            var enriched = Enrich(original);
+            if (!ReferenceEquals(original, enriched))
+            {
+                updated ??= page.Items.ToList();
+                updated[i] = enriched;
+            }
+        }
+
+        return updated is null ? page : page with { Items = updated };
+    }
+
+    public async Task<ModProject> GetProjectAsync(ModSource source, string projectId, CancellationToken ct = default) =>
+        Enrich(await Catalog(source).GetProjectAsync(projectId, ct).ConfigureAwait(false));
 
     public Task<IReadOnlyList<ModVersion>> GetVersionsAsync(
         ModSource source,
@@ -162,7 +335,7 @@ public sealed class ModCatalogService(
                 anySucceeded = true;
                 foreach (var (hash, match) in found)
                 {
-                    result[hash] = match;
+                    result[hash] = match with { Project = Enrich(match.Project) };
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -196,7 +369,7 @@ public sealed class ModCatalogService(
     {
         var items = new List<ModInstallItem>
         {
-            new(project, version, ModDependencyKind.Required, AlreadyInstalled: false, IsAvailable: true),
+            new(Enrich(project), version, ModDependencyKind.Required, AlreadyInstalled: false, IsAvailable: true),
         };
 
         // 只有 Mod 有“前置”这个概念。光影/资源包/数据包的依赖字段即使有内容
@@ -260,7 +433,7 @@ public sealed class ModCatalogService(
             {
                 logger.LogWarning(ex, "查询前置模组 {ProjectId} 的版本列表失败", dependency.ProjectId);
                 items.Add(new ModInstallItem(
-                    dependencyProject,
+                    Enrich(dependencyProject),
                     Version: null,
                     ModDependencyKind.Required,
                     AlreadyInstalled: false,
@@ -274,7 +447,7 @@ public sealed class ModCatalogService(
                 : PickBestVersion(candidates);
 
             items.Add(new ModInstallItem(
-                dependencyProject,
+                Enrich(dependencyProject),
                 best,
                 ModDependencyKind.Required,
                 AlreadyInstalled: false,
@@ -373,6 +546,8 @@ public sealed class ModCatalogService(
                     .Distinct()
                     .ToList(),
                 Downloads = Math.Max(existing.Downloads, project.Downloads),
+                ChineseName = existing.ChineseName ?? project.ChineseName,
+                McModId = existing.McModId ?? project.McModId,
                 IconUrl = existing.IconUrl ?? project.IconUrl,
                 Body = existing.Body ?? project.Body,
                 Gallery = existing.Gallery.Count > 0 ? existing.Gallery : project.Gallery,

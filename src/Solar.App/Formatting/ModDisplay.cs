@@ -90,6 +90,52 @@ public static class ModDisplay
         return string.IsNullOrEmpty(trimmed) ? "?" : char.ToUpperInvariant(trimmed[0]).ToString();
     }
 
+    /// <summary>主标题：有独立中文译名且原名尚未包含时优先显示中文译名。</summary>
+    public static string PrimaryTitle(string? chineseName, string originalTitle)
+    {
+        if (HasDistinctChineseName(chineseName, originalTitle))
+        {
+            return chineseName!.Trim();
+        }
+
+        return originalTitle;
+    }
+
+    /// <summary>副标题（英文原名）：仅当主标题已切换为中文译名时返回原名，否则返回空串。</summary>
+    public static string SecondaryOriginalTitle(string? chineseName, string originalTitle) =>
+        HasDistinctChineseName(chineseName, originalTitle) ? originalTitle.Trim() : "";
+
+    /// <summary>单行组合标题：例如「钠 (Sodium)」。</summary>
+    public static string CombinedTitle(string? chineseName, string originalTitle)
+    {
+        var secondary = SecondaryOriginalTitle(chineseName, originalTitle);
+        return secondary.Length > 0
+            ? $"{chineseName!.Trim()} ({secondary})"
+            : originalTitle;
+    }
+
+    /// <summary>MC百科词条直链；无有效 ID 时返回 null。</summary>
+    public static Uri? BuildMcModClassUri(int? mcModId) =>
+        mcModId is > 0 ? new Uri($"https://www.mcmod.cn/class/{mcModId}.html") : null;
+
+    private static bool HasDistinctChineseName(string? chineseName, string originalTitle)
+    {
+        if (string.IsNullOrWhiteSpace(chineseName))
+        {
+            return false;
+        }
+
+        var cn = chineseName.Trim();
+        var orig = originalTitle.Trim();
+        if (orig.Length == 0)
+        {
+            return true;
+        }
+
+        return !string.Equals(cn, orig, StringComparison.OrdinalIgnoreCase)
+               && !orig.Contains(cn, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>版本类型徽章。正式版不显示徽章，只给 Beta / Alpha 加提示。</summary>
     public static string ReleaseLabel(ModReleaseType type) => type switch
     {
