@@ -127,40 +127,6 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 下载线程数 -->
-                    <Border Style="{StaticResource SolarCardStyle}">
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <FontIcon
-                                Grid.Column="0"
-                                VerticalAlignment="Center"
-                                FontSize="18"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Glyph="&#xE896;" />
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="下载线程数" />
-                                <TextBlock
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Text="并发下载资源的数量"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
-                            <NumberBox
-                                Grid.Column="2"
-                                Width="140"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="下载线程数"
-                                Maximum="32"
-                                Minimum="1"
-                                SpinButtonPlacementMode="Compact"
-                                Value="{x:Bind ViewModel.DownloadThreads, Mode=TwoWay}" />
-                        </Grid>
-                    </Border>
-
                     <!-- 游戏启动后 -->
                     <Border Style="{StaticResource SolarCardStyle}">
                         <Grid ColumnSpacing="16">
@@ -654,12 +620,46 @@
                     </Border>
                 </StackPanel>
 
-                <!-- 下载源 -->
+                <!-- 下载 -->
                 <StackPanel Spacing="4">
                     <TextBlock
                         Margin="0,0,0,6"
                         Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="下载源" />
+                        Text="下载" />
+
+                    <!-- 下载线程数 -->
+                    <Border Style="{StaticResource SolarCardStyle}">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                Grid.Column="0"
+                                VerticalAlignment="Center"
+                                FontSize="18"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE896;" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="下载线程数" />
+                                <TextBlock
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="并发下载游戏资源、整合包与批量 Mod 更新的线程数（1–64，默认 8）"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                            <NumberBox
+                                Grid.Column="2"
+                                Width="140"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="下载线程数"
+                                Maximum="64"
+                                Minimum="1"
+                                SpinButtonPlacementMode="Compact"
+                                Value="{x:Bind ViewModel.DownloadThreads, Mode=TwoWay}" />
+                        </Grid>
+                    </Border>
 
                     <Border Style="{StaticResource SolarCardStyle}">
                         <StackPanel Spacing="12">

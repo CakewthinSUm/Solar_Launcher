@@ -35,6 +35,27 @@ public interface IContentManager
     /// <summary>启用或禁用文件条目（通过增删 <c>.disabled</c> 后缀），返回更新后的条目。</summary>
     ContentPack SetEnabled(ContentKind kind, string gameDirectory, ContentPack pack, bool enabled);
 
+    /// <summary>列出当前内容目录中的原地 <c>.bak</c> 旧版备份。</summary>
+    IReadOnlyList<ContentPack> ListBackups(ContentKind kind, string gameDirectory);
+
+    /// <summary>将条目原地归档为 <c>.bak</c> 备份，返回备份文件完整路径。</summary>
+    string? ArchiveToBackup(ContentKind kind, string gameDirectory, ContentPack pack);
+
+    /// <summary>将旧版 <c>.bak</c> 备份还原为当前版本（原当前版本会被归档为 <c>.bak</c>）。</summary>
+    ContentPack RestoreBackup(ContentKind kind, string gameDirectory, ContentPack currentPack, ContentPack backupPack);
+
+    /// <summary>删除当前内容目录中的全部 <c>.bak</c> 旧版备份，返回删除数量。</summary>
+    int DeleteAllBackups(ContentKind kind, string gameDirectory);
+
+    /// <summary>导入文件，并在导入 Mod 时静默将同 ModId 的旧版文件归档为同目录 <c>.bak</c>。</summary>
+    Task<IReadOnlyList<string>> ImportWithBackupAsync(
+        ContentKind kind,
+        string gameDirectory,
+        string sourcePath,
+        bool overwrite,
+        IContentMetadataReader metadataReader,
+        CancellationToken ct = default);
+
     /// <summary>在资源管理器里定位该条目。</summary>
     void RevealInExplorer(ContentPack pack);
 
@@ -341,6 +362,116 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
             IsDirectory: false,
             GetSize(targetPath, isDirectory: false),
             GetModified(targetPath));
+    }
+
+    public IReadOnlyList<ContentPack> ListBackups(ContentKind kind, string gameDirectory) =>
+        ContentBackupHelper.ListBackups(kind, gameDirectory);
+
+    public string? ArchiveToBackup(ContentKind kind, string gameDirectory, ContentPack pack)
+    {
+        if (pack.IsDirectory || kind == ContentKind.Saves)
+        {
+            return null;
+        }
+
+        var directory = GetContentDirectory(kind, gameDirectory);
+        return ContentBackupHelper.ArchiveToBackup(directory, pack.FullPath);
+    }
+
+    public ContentPack RestoreBackup(ContentKind kind, string gameDirectory, ContentPack currentPack, ContentPack backupPack) =>
+        ContentBackupHelper.RestoreBackup(kind, gameDirectory, currentPack, backupPack).RestoredPack;
+
+    public int DeleteAllBackups(ContentKind kind, string gameDirectory)
+    {
+        var directory = GetContentDirectory(kind, gameDirectory);
+        var backups = ContentBackupHelper.ListBackups(kind, gameDirectory);
+        var deleted = 0;
+
+        foreach (var backup in backups)
+        {
+            if (!IsInside(directory, backup.FullPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                File.Delete(backup.FullPath);
+                deleted++;
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return deleted;
+    }
+
+    public async Task<IReadOnlyList<string>> ImportWithBackupAsync(
+        ContentKind kind,
+        string gameDirectory,
+        string sourcePath,
+        bool overwrite,
+        IContentMetadataReader metadataReader,
+        CancellationToken ct = default)
+    {
+        await ImportAsync(kind, gameDirectory, sourcePath, overwrite, ct).ConfigureAwait(false);
+
+        var normalizedSource = sourcePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (kind != ContentKind.Mods || Directory.Exists(normalizedSource))
+        {
+            return [];
+        }
+
+        var entryName = Path.GetFileName(normalizedSource);
+        if (string.IsNullOrEmpty(entryName))
+        {
+            return [];
+        }
+
+        var directory = GetContentDirectory(kind, gameDirectory);
+        var fullTarget = Path.GetFullPath(Path.Combine(directory, entryName));
+        if (!File.Exists(fullTarget))
+        {
+            return [];
+        }
+
+        var targetPack = new ContentPack(
+            entryName,
+            fullTarget,
+            IsDirectory: false,
+            GetSize(fullTarget, isDirectory: false),
+            GetModified(fullTarget));
+
+        var metadata = metadataReader.Read(ContentKind.Mods, targetPack, computeHash: false);
+        var siblings = ModIdentityMatcher.FindSameModFilesInDirectory(directory, metadataReader, metadata.ModId, fullTarget);
+        if (siblings.Count == 0)
+        {
+            return [];
+        }
+
+        var archived = new List<string>(siblings.Count);
+        foreach (var sibling in siblings)
+        {
+            try
+            {
+                if (ContentBackupHelper.ArchiveToBackup(directory, sibling.FullPath) is { } backupPath)
+                {
+                    archived.Add(Path.GetFileName(backupPath));
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return archived;
     }
 
     public void RevealInExplorer(ContentPack pack) => RevealPath(pack.FullPath);

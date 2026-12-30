@@ -7,6 +7,7 @@ using Solar.App.Services;
 using Solar.Core.Content;
 using Solar.Core.Mods;
 using Solar.Core.Paths;
+using Solar.Core.Settings;
 using Solar.Core.Versions;
 
 namespace Solar.App.ViewModels;
@@ -18,6 +19,7 @@ public enum ContentStatusFilter
     Enabled,
     Disabled,
     Updatable,
+    Duplicates,
 }
 
 /// <summary>「管理」下四个外部资源分区的展示信息与导航键。</summary>
@@ -55,6 +57,20 @@ public sealed partial class ContentListItemViewModel(
     public ContentOnlineMatch? OnlineMatch { get; private set; } = onlineMatch;
 
     public ContentUpdateCheckResult? UpdateCheck { get; private set; }
+
+    public ModDuplicateKind DuplicateKind { get; private set; }
+
+    public bool IsObsoleteDuplicate { get; private set; }
+
+    public bool HasDuplicateBadge => DuplicateKind != ModDuplicateKind.None;
+
+    public bool IsEnabledConflict => DuplicateKind == ModDuplicateKind.EnabledConflict;
+
+    public bool IsSoftDuplicate => DuplicateKind == ModDuplicateKind.MultipleVersions;
+
+    public string DuplicateBadgeText => DuplicateKind == ModDuplicateKind.EnabledConflict
+        ? "版本冲突"
+        : IsObsoleteDuplicate ? "历史版本" : "多版本";
 
     /// <summary>
     /// 列表主标题：优先显示资源自身的真实名称。
@@ -133,6 +149,11 @@ public sealed partial class ContentListItemViewModel(
         get
         {
             var parts = new List<string>();
+            if (HasDuplicateBadge)
+            {
+                parts.Add(Pack.Name);
+            }
+
             if (Kind == ContentKind.Saves)
             {
                 if (!string.IsNullOrWhiteSpace(Metadata.FormatInfo))
@@ -189,6 +210,9 @@ public sealed partial class ContentListItemViewModel(
     public bool IsEnabled => Pack.IsEnabled;
 
     public bool IsDisabled => Pack.IsDisabled;
+
+    public Windows.UI.Text.TextDecorations DisplayNameDecorations =>
+        IsDisabled ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None;
 
     public bool CanToggle => _canToggle && !Pack.IsDirectory;
 
@@ -254,6 +278,24 @@ public sealed partial class ContentListItemViewModel(
         OnPropertyChanged(nameof(CanUpdateItem));
     }
 
+    public void SetDuplicateState(ModDuplicateKind kind, bool isObsolete)
+    {
+        if (DuplicateKind == kind && IsObsoleteDuplicate == isObsolete)
+        {
+            return;
+        }
+
+        DuplicateKind = kind;
+        IsObsoleteDuplicate = isObsolete;
+        OnPropertyChanged(nameof(DuplicateKind));
+        OnPropertyChanged(nameof(IsObsoleteDuplicate));
+        OnPropertyChanged(nameof(HasDuplicateBadge));
+        OnPropertyChanged(nameof(IsEnabledConflict));
+        OnPropertyChanged(nameof(IsSoftDuplicate));
+        OnPropertyChanged(nameof(DuplicateBadgeText));
+        OnPropertyChanged(nameof(MetaLine));
+    }
+
     public void ApplyUpdated(ContentUpdateApplyResult result)
     {
         Pack = result.Pack;
@@ -303,6 +345,7 @@ public sealed partial class ContentListItemViewModel(
         OnPropertyChanged(nameof(MetaLine));
         OnPropertyChanged(nameof(IsEnabled));
         OnPropertyChanged(nameof(IsDisabled));
+        OnPropertyChanged(nameof(DisplayNameDecorations));
         OnPropertyChanged(nameof(CanToggle));
         OnPropertyChanged(nameof(ToggleButtonText));
         OnPropertyChanged(nameof(ToggleButtonGlyph));
@@ -360,6 +403,7 @@ public sealed partial class ContentViewModel : ViewModelBase
     private readonly IVersionRepository _versions;
     private readonly IMinecraftFolderService _folders;
     private readonly MinecraftPaths _paths;
+    private readonly ISettingsService _settings;
     private readonly IDialogService _dialogs;
     private readonly ILogger<ContentViewModel> _logger;
 
@@ -376,6 +420,10 @@ public sealed partial class ContentViewModel : ViewModelBase
     private int _enabledCount;
     private int _disabledCount;
     private int _updatableCount;
+    private int _duplicateCount;
+    private int _enabledConflictGroupCount;
+    private int _backupCount;
+    private long _backupTotalBytes;
     private bool _hasCheckedUpdates;
     private bool _suppressVersionChange;
 
@@ -461,6 +509,7 @@ public sealed partial class ContentViewModel : ViewModelBase
         IVersionRepository versions,
         IMinecraftFolderService folders,
         MinecraftPaths paths,
+        ISettingsService settings,
         IDialogService dialogs,
         ILogger<ContentViewModel> logger)
     {
@@ -471,6 +520,7 @@ public sealed partial class ContentViewModel : ViewModelBase
         _versions = versions;
         _folders = folders;
         _paths = paths;
+        _settings = settings;
         _dialogs = dialogs;
         _logger = logger;
     }
@@ -549,6 +599,20 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     public string UpdatableFilterText => $"可更新 ({_updatableCount})";
 
+    public string DuplicatesFilterText => $"重复 ({_duplicateCount})";
+
+    public bool HasDuplicateItems => _duplicateCount > 0;
+
+    public bool HasEnabledDuplicateConflicts => _enabledConflictGroupCount > 0;
+
+    public string DuplicateConflictWarningText =>
+        $"检测到 {_enabledConflictGroupCount} 个模组存在多个已启用版本，启动游戏可能会崩溃。";
+
+    public bool HasBackups => _backupCount > 0;
+
+    public string BackupButtonText =>
+        $"清理备份 ({_backupCount} · {ContentPack.FormatSize(_backupTotalBytes)})";
+
     public bool HasAvailableUpdates => _updatableCount > 0;
 
     public string UpdateAllButtonText => $"全部更新 ({_updatableCount})";
@@ -611,6 +675,11 @@ public sealed partial class ContentViewModel : ViewModelBase
                 return OnlyUpdateEnabled
                     ? $"当前没有适配 {TargetEnvironmentLabel} 的已启用可更新资源。"
                     : $"当前没有适配 {TargetEnvironmentLabel} 的可更新资源。";
+            }
+
+            if (CanToggleEnabled && StatusFilter == ContentStatusFilter.Duplicates)
+            {
+                return "当前没有检测到多版本重复内容。";
             }
 
             if (_allItems.Count > 0 && CanToggleEnabled && StatusFilter != ContentStatusFilter.All)
@@ -924,6 +993,8 @@ public sealed partial class ContentViewModel : ViewModelBase
         }
 
         EnsureWatcher();
+        RefreshBackupSummary();
+        RefreshDuplicateStates();
         RefreshSummaryCounts();
         ApplyFilter();
 
@@ -971,6 +1042,7 @@ public sealed partial class ContentViewModel : ViewModelBase
                 item.SetMetadata(metadata);
             }
 
+            RefreshDuplicateStates();
             SortAllItems();
             if (_selectedItems.Count == 0)
             {
@@ -1074,11 +1146,16 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         if (titleChanged)
         {
+            RefreshDuplicateStates();
             SortAllItems();
             if (_selectedItems.Count == 0)
             {
                 ApplyFilter();
             }
+        }
+        else
+        {
+            RefreshDuplicateStates();
         }
     }
 
@@ -1167,8 +1244,40 @@ public sealed partial class ContentViewModel : ViewModelBase
                 return;
             }
 
+            // 同一 Mod 存在多版本时，仅用最新代表项检查一次更新，避免旧副本误标为“可更新”
+            var duplicateGroups = ModIdentityMatcher.GroupDuplicates(
+                matched,
+                i => i.Pack,
+                i => i.Metadata,
+                i => i.OnlineMatch);
+            var siblingToRepresentative = new Dictionary<ContentListItemViewModel, ContentListItemViewModel>();
+            var checkTargets = new List<ContentListItemViewModel>();
+
+            foreach (var group in duplicateGroups)
+            {
+                var rep = group.Items
+                    .Where(i => i.IsEnabled)
+                    .OrderByDescending(i => i.OnlineMatch?.PublishedAt ?? DateTimeOffset.MinValue)
+                    .FirstOrDefault() ?? group.NewestItem;
+                foreach (var member in group.Items)
+                {
+                    if (!ReferenceEquals(member, rep))
+                    {
+                        siblingToRepresentative[member] = rep;
+                    }
+                }
+            }
+
+            foreach (var item in matched)
+            {
+                if (!siblingToRepresentative.ContainsKey(item))
+                {
+                    checkTargets.Add(item);
+                }
+            }
+
             using var throttle = new SemaphoreSlim(4);
-            var tasks = matched.Select(async item =>
+            var tasks = checkTargets.Select(async item =>
             {
                 await throttle.WaitAsync(cts.Token);
                 try
@@ -1217,6 +1326,15 @@ public sealed partial class ContentViewModel : ViewModelBase
                         errorCount++;
                         break;
                 }
+            }
+
+            foreach (var (member, rep) in siblingToRepresentative)
+            {
+                member.SetUpdateCheck(new ContentUpdateCheckResult(
+                    ContentUpdateStatus.UpToDate,
+                    Message: rep.HasUpdate
+                        ? "请更新同模组的最新版本（旧版将自动备份为 .bak）。"
+                        : "目录中已存在更新版本。"));
             }
 
             foreach (var item in fileItems.Where(i => i.OnlineMatch is null))
@@ -1297,14 +1415,28 @@ public sealed partial class ContentViewModel : ViewModelBase
             item.IsUpdating = true;
             ErrorMessage = null;
 
+            var siblings = FindSameIdentitySiblings(item);
+            var extraPacks = siblings.Select(s => s.Pack).ToList();
+
             var result = await _updates.ApplyUpdateAsync(
                 Section.Kind,
                 EffectiveGameDirectory,
                 item.Pack,
                 match,
-                candidate);
+                candidate,
+                extraPacks,
+                ActiveVersion);
 
             item.ApplyUpdated(result);
+            foreach (var sibling in siblings)
+            {
+                _allItems.Remove(sibling);
+                Items.Remove(sibling);
+                _selectedItems.Remove(sibling);
+            }
+
+            RefreshDuplicateStates();
+            RefreshBackupSummary();
             RefreshSummaryCounts();
 
             if (StatusFilter == ContentStatusFilter.Updatable)
@@ -1315,7 +1447,7 @@ public sealed partial class ContentViewModel : ViewModelBase
                 NotifySelectionChanged();
             }
 
-            StatusMessage = $"已将 {item.DisplayName} 更新至 {result.OnlineMatch.VersionNumber ?? candidate.Name}（匹配 {TargetEnvironmentLabel}）。";
+            StatusMessage = $"已将 {item.DisplayName} 更新至 {result.OnlineMatch.VersionNumber ?? candidate.Name}（旧版已备份为 .bak）。";
         }
         catch (Exception ex)
         {
@@ -1409,20 +1541,34 @@ public sealed partial class ContentViewModel : ViewModelBase
         try
         {
             using var _ = SuppressFileWatcher();
-            foreach (var item in targets)
+            var concurrency = Math.Clamp(_settings.Current.DownloadThreads, 1, 8);
+            using var throttle = new SemaphoreSlim(concurrency);
+
+            var tasks = targets.Select(async item =>
             {
                 if (item.OnlineMatch is not { } match || item.UpdateCandidate is not { } candidate)
                 {
-                    continue;
+                    return;
                 }
 
+                await throttle.WaitAsync();
                 item.IsUpdating = true;
                 StatusMessage = $"正在更新 ({updated + errors.Count + 1}/{targets.Count})：{item.DisplayName}…";
 
                 try
                 {
-                    var result = await _updates.ApplyUpdateAsync(Section.Kind, gameDirectory, item.Pack, match, candidate);
+                    var siblings = FindSameIdentitySiblings(item);
+                    var extraPacks = siblings.Select(s => s.Pack).ToList();
+                    var result = await _updates.ApplyUpdateAsync(
+                        Section.Kind, gameDirectory, item.Pack, match, candidate, extraPacks, ActiveVersion);
                     item.ApplyUpdated(result);
+                    foreach (var sibling in siblings)
+                    {
+                        _allItems.Remove(sibling);
+                        Items.Remove(sibling);
+                        _selectedItems.Remove(sibling);
+                    }
+
                     updated++;
                 }
                 catch (Exception ex)
@@ -1433,14 +1579,19 @@ public sealed partial class ContentViewModel : ViewModelBase
                 finally
                 {
                     item.IsUpdating = false;
+                    throttle.Release();
                 }
-            }
+            }).ToList();
+
+            await Task.WhenAll(tasks);
         }
         finally
         {
             IsUpdatingAny = false;
         }
 
+        RefreshDuplicateStates();
+        RefreshBackupSummary();
         RefreshSummaryCounts();
         if (StatusFilter == ContentStatusFilter.Updatable)
         {
@@ -1449,7 +1600,7 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         if (updated > 0)
         {
-            StatusMessage = $"已按 {TargetEnvironmentLabel} 更新 {updated} 项。";
+            StatusMessage = $"已按 {TargetEnvironmentLabel} 更新 {updated} 项（旧版已备份为 .bak）。";
         }
         else
         {
@@ -1532,6 +1683,11 @@ public sealed partial class ContentViewModel : ViewModelBase
                 {
                     continue;
                 }
+
+                if (StatusFilter == ContentStatusFilter.Duplicates && !item.HasDuplicateBadge)
+                {
+                    continue;
+                }
             }
 
             if (query is not null && !item.MatchesQuery(query))
@@ -1579,6 +1735,7 @@ public sealed partial class ContentViewModel : ViewModelBase
         var gameDirectory = EffectiveGameDirectory;
         var imported = 0;
         var skipped = 0;
+        var archivedOldCount = 0;
         var overwriteAll = false;
 
         using (SuppressFileWatcher())
@@ -1587,7 +1744,8 @@ public sealed partial class ContentViewModel : ViewModelBase
             {
                 try
                 {
-                    await _content.ImportAsync(Section.Kind, gameDirectory, source, overwriteAll);
+                    var archived = await _content.ImportWithBackupAsync(Section.Kind, gameDirectory, source, overwriteAll, _metadataReader);
+                    archivedOldCount += archived.Count;
                     imported++;
                 }
                 catch (IOException) when (!overwriteAll)
@@ -1610,7 +1768,8 @@ public sealed partial class ContentViewModel : ViewModelBase
                     overwriteAll = applyAll;
                     try
                     {
-                        await _content.ImportAsync(Section.Kind, gameDirectory, source, overwrite: true);
+                        var archived = await _content.ImportWithBackupAsync(Section.Kind, gameDirectory, source, overwrite: true, _metadataReader);
+                        archivedOldCount += archived.Count;
                         imported++;
                     }
                     catch (Exception ex)
@@ -1631,9 +1790,10 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         if (imported > 0 || skipped > 0)
         {
+            var backupHint = archivedOldCount > 0 ? $"（已将 {archivedOldCount} 个旧版备份为 .bak）" : "";
             StatusMessage = skipped > 0
-                ? $"已导入 {imported} 项，跳过 {skipped} 项。"
-                : $"已导入 {imported} 项。";
+                ? $"已导入 {imported} 项，跳过 {skipped} 项{backupHint}。"
+                : $"已导入 {imported} 项{backupHint}。";
         }
     }
 
@@ -1664,6 +1824,7 @@ public sealed partial class ContentViewModel : ViewModelBase
                 HasItems = Items.Count > 0;
             }
 
+            RefreshDuplicateStates();
             RefreshSummaryCounts();
             NotifySelectionChanged();
         }
@@ -1719,6 +1880,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             }
         }
 
+        RefreshDuplicateStates();
         RefreshSummaryCounts();
         ApplyFilter();
 
@@ -1809,6 +1971,7 @@ public sealed partial class ContentViewModel : ViewModelBase
         }
 
         HasItems = Items.Count > 0;
+        RefreshDuplicateStates();
         RefreshSummaryCounts();
         NotifySelectionChanged();
 
@@ -1851,6 +2014,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             Items.Remove(item);
             _selectedItems.Remove(item);
             HasItems = Items.Count > 0;
+            RefreshDuplicateStates();
             RefreshSummaryCounts();
             NotifySelectionChanged();
             StatusMessage = $"已删除 {item.DisplayName}";
@@ -1860,5 +2024,215 @@ public sealed partial class ContentViewModel : ViewModelBase
             _logger.LogError(ex, "删除内容失败: {Path}", item.Pack.FullPath);
             ErrorMessage = ex.Message;
         }
+    }
+
+    [RelayCommand]
+    private async Task ResolveDuplicateConflictsAsync()
+    {
+        if (ActiveVersion is null || !CanToggleEnabled)
+        {
+            return;
+        }
+
+        var groups = ModIdentityMatcher.GroupDuplicates(
+                _allItems,
+                i => i.Pack,
+                i => i.Metadata,
+                i => i.OnlineMatch)
+            .Where(g => g.HasEnabledConflict)
+            .ToList();
+
+        if (groups.Count == 0)
+        {
+            return;
+        }
+
+        var toArchive = new List<ContentListItemViewModel>();
+        foreach (var group in groups)
+        {
+            foreach (var member in group.Items)
+            {
+                if (!ReferenceEquals(member, group.NewestItem))
+                {
+                    toArchive.Add(member);
+                }
+            }
+        }
+
+        if (toArchive.Count == 0)
+        {
+            return;
+        }
+
+        var confirmed = await _dialogs.ShowConfirmAsync(
+            "保留最新版本",
+            $"将为 {groups.Count} 个冲突模组保留最新版本，并将另外 {toArchive.Count} 个旧版文件备份为 .bak（仍保留在原目录中）。",
+            "保留最新版",
+            "取消");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        var gameDirectory = EffectiveGameDirectory;
+        var archived = 0;
+        var errors = new List<string>();
+
+        using (SuppressFileWatcher())
+        {
+            foreach (var item in toArchive)
+            {
+                try
+                {
+                    if (_content.ArchiveToBackup(Section.Kind, gameDirectory, item.Pack) is not null)
+                    {
+                        _allItems.Remove(item);
+                        Items.Remove(item);
+                        _selectedItems.Remove(item);
+                        archived++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "归档旧版模组失败: {Path}", item.Pack.FullPath);
+                    errors.Add($"{item.DisplayName}：{ex.Message}");
+                }
+            }
+        }
+
+        RefreshDuplicateStates();
+        RefreshBackupSummary();
+        RefreshSummaryCounts();
+        ApplyFilter();
+
+        if (archived > 0)
+        {
+            StatusMessage = $"已保留最新版本，并将 {archived} 个旧版备份为 .bak。";
+        }
+
+        if (errors.Count > 0)
+        {
+            ErrorMessage = string.Join("\n", errors.Take(3));
+        }
+    }
+
+    [RelayCommand]
+    private async Task CleanBackupsAsync()
+    {
+        if (ActiveVersion is null || !CanToggleEnabled || _backupCount <= 0)
+        {
+            return;
+        }
+
+        var confirmed = await _dialogs.ShowConfirmAsync(
+            "清理旧版备份",
+            $"将永久删除当前目录中的 {_backupCount} 个 .bak 备份文件（共 {ContentPack.FormatSize(_backupTotalBytes)}），不影响正在使用的文件。",
+            "清理",
+            "取消");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        using var _ = SuppressFileWatcher();
+        var deleted = _content.DeleteAllBackups(Section.Kind, EffectiveGameDirectory);
+        RefreshBackupSummary();
+        StatusMessage = deleted > 0 ? $"已清理 {deleted} 个 .bak 备份文件。" : "没有可清理的备份文件。";
+    }
+
+    private IReadOnlyList<ContentListItemViewModel> FindSameIdentitySiblings(ContentListItemViewModel target)
+    {
+        var groups = ModIdentityMatcher.GroupDuplicates(
+            _allItems,
+            i => i.Pack,
+            i => i.Metadata,
+            i => i.OnlineMatch);
+
+        foreach (var group in groups)
+        {
+            if (group.Items.Contains(target))
+            {
+                return group.Items.Where(i => !ReferenceEquals(i, target)).ToList();
+            }
+        }
+
+        return [];
+    }
+
+    private void RefreshDuplicateStates()
+    {
+        foreach (var item in _allItems)
+        {
+            item.SetDuplicateState(ModDuplicateKind.None, isObsolete: false);
+        }
+
+        if (!CanToggleEnabled || _allItems.Count < 2)
+        {
+            _duplicateCount = 0;
+            _enabledConflictGroupCount = 0;
+            NotifyDuplicateSummary();
+            return;
+        }
+
+        var groups = ModIdentityMatcher.GroupDuplicates(
+            _allItems,
+            i => i.Pack,
+            i => i.Metadata,
+            i => i.OnlineMatch);
+
+        var dupItems = 0;
+        var conflictGroups = 0;
+
+        foreach (var group in groups)
+        {
+            var kind = group.HasEnabledConflict ? ModDuplicateKind.EnabledConflict : ModDuplicateKind.MultipleVersions;
+            if (group.HasEnabledConflict)
+            {
+                conflictGroups++;
+            }
+
+            foreach (var member in group.Items)
+            {
+                member.SetDuplicateState(kind, isObsolete: !ReferenceEquals(member, group.NewestItem));
+                dupItems++;
+            }
+        }
+
+        _duplicateCount = dupItems;
+        _enabledConflictGroupCount = conflictGroups;
+        NotifyDuplicateSummary();
+
+        if (StatusFilter == ContentStatusFilter.Duplicates && _duplicateCount == 0)
+        {
+            StatusFilter = ContentStatusFilter.All;
+        }
+    }
+
+    private void NotifyDuplicateSummary()
+    {
+        OnPropertyChanged(nameof(DuplicatesFilterText));
+        OnPropertyChanged(nameof(HasDuplicateItems));
+        OnPropertyChanged(nameof(HasEnabledDuplicateConflicts));
+        OnPropertyChanged(nameof(DuplicateConflictWarningText));
+    }
+
+    private void RefreshBackupSummary()
+    {
+        if (ActiveVersion is null || !CanToggleEnabled)
+        {
+            _backupCount = 0;
+            _backupTotalBytes = 0;
+        }
+        else
+        {
+            var backups = _content.ListBackups(Section.Kind, EffectiveGameDirectory);
+            _backupCount = backups.Count;
+            _backupTotalBytes = backups.Sum(b => b.SizeBytes);
+        }
+
+        OnPropertyChanged(nameof(HasBackups));
+        OnPropertyChanged(nameof(BackupButtonText));
     }
 }

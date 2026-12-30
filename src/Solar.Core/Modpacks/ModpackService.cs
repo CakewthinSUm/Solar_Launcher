@@ -422,9 +422,10 @@ public sealed class ModpackService(
         var installed = 0;
         var skipped = 0;
 
+        var concurrency = Math.Clamp(settings?.Current.DownloadThreads ?? DownloadConcurrency, 1, 16);
         await Parallel.ForEachAsync(
             files,
-            new ParallelOptions { MaxDegreeOfParallelism = DownloadConcurrency, CancellationToken = ct },
+            new ParallelOptions { MaxDegreeOfParallelism = concurrency, CancellationToken = ct },
             async (file, token) =>
             {
                 var target = ModpackManifestReader.CombineUnderRoot(root, file.RelativePath);

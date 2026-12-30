@@ -16,6 +16,7 @@
         DragLeave="Page_DragLeave"
         DragOver="Page_DragOver"
         Drop="Page_Drop"
+        KeyboardAcceleratorPlacementMode="Hidden"
         Padding="24,16,24,0"
         RowSpacing="12">
         <Grid.KeyboardAccelerators>
@@ -105,6 +106,16 @@
                 Message="当前版本未开启「版本隔离」，这里读写的是 MC 文件夹根下的共享目录，修改会影响所有未隔离版本。"
                 Severity="Warning" />
 
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasEnabledDuplicateConflicts, Mode=OneWay}"
+                Message="{x:Bind ViewModel.DuplicateConflictWarningText, Mode=OneWay}"
+                Severity="Warning">
+                <InfoBar.ActionButton>
+                    <Button Command="{x:Bind ViewModel.ResolveDuplicateConflictsCommand}" Content="保留最新版" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
             <Border Style="{StaticResource SolarCardStyle}">
                 <StackPanel Spacing="10">
                     <Grid ColumnSpacing="8">
@@ -171,14 +182,24 @@
                             Grid.Column="1"
                             VerticalAlignment="Center"
                             Orientation="Horizontal"
-                            Spacing="6"
-                            Visibility="{x:Bind ViewModel.IsEnriching, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                            <ProgressRing Width="12" Height="12" IsActive="{x:Bind ViewModel.IsEnriching, Mode=OneWay}" />
-                            <TextBlock
+                            Spacing="8">
+                            <Button
+                                Command="{x:Bind ViewModel.CleanBackupsCommand}"
+                                Content="{x:Bind ViewModel.BackupButtonText, Mode=OneWay}"
+                                Padding="10,4"
+                                Visibility="{x:Bind ViewModel.HasBackups, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                            <StackPanel
                                 VerticalAlignment="Center"
-                                Style="{StaticResource CaptionTextBlockStyle}"
-                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                Text="{x:Bind ViewModel.EnrichHint, Mode=OneWay}" />
+                                Orientation="Horizontal"
+                                Spacing="6"
+                                Visibility="{x:Bind ViewModel.IsEnriching, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                <ProgressRing Width="12" Height="12" IsActive="{x:Bind ViewModel.IsEnriching, Mode=OneWay}" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    Text="{x:Bind ViewModel.EnrichHint, Mode=OneWay}" />
+                            </StackPanel>
                         </StackPanel>
 
                         <CheckBox
@@ -209,6 +230,10 @@
                             <SelectorBarItem Tag="Enabled" Text="{x:Bind ViewModel.EnabledFilterText, Mode=OneWay}" />
                             <SelectorBarItem Tag="Disabled" Text="{x:Bind ViewModel.DisabledFilterText, Mode=OneWay}" />
                             <SelectorBarItem Tag="Updatable" Text="{x:Bind ViewModel.UpdatableFilterText, Mode=OneWay}" />
+                            <SelectorBarItem
+                                Tag="Duplicates"
+                                Text="{x:Bind ViewModel.DuplicatesFilterText, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.HasDuplicateItems, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                         </SelectorBar>
 
                         <StackPanel
@@ -346,51 +371,64 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock
                                         Grid.Column="0"
                                         VerticalAlignment="Center"
                                         Style="{StaticResource BodyStrongTextBlockStyle}"
                                         Text="{x:Bind DisplayName, Mode=OneWay}"
+                                        TextDecorations="{x:Bind DisplayNameDecorations, Mode=OneWay}"
                                         TextTrimming="CharacterEllipsis" />
-                                    <Border
+                                    <StackPanel
                                         Grid.Column="1"
-                                        Padding="6,1"
                                         VerticalAlignment="Center"
-                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                        CornerRadius="4"
-                                        Visibility="{x:Bind HasVersion, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                                        <TextBlock
-                                            FontSize="11"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="{x:Bind VersionText, Mode=OneWay}" />
-                                    </Border>
-                                    <Border
-                                        Grid.Column="2"
-                                        Padding="6,1"
-                                        VerticalAlignment="Center"
-                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                        CornerRadius="4"
-                                        Visibility="{x:Bind HasUpdate, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                                        <TextBlock
-                                            FontSize="11"
-                                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                            Text="{x:Bind UpdateBadgeText, Mode=OneWay}" />
-                                    </Border>
-                                    <Border
-                                        Grid.Column="3"
-                                        Padding="6,1"
-                                        VerticalAlignment="Center"
-                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                        CornerRadius="4"
-                                        Visibility="{x:Bind IsDisabled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                                        <TextBlock
-                                            FontSize="11"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="已禁用" />
-                                    </Border>
+                                        Orientation="Horizontal"
+                                        Spacing="6">
+                                        <Border
+                                            Padding="6,1"
+                                            VerticalAlignment="Center"
+                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            CornerRadius="4"
+                                            Visibility="{x:Bind HasVersion, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                            <TextBlock
+                                                FontSize="11"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind VersionText, Mode=OneWay}" />
+                                        </Border>
+                                        <Border
+                                            Padding="6,1"
+                                            VerticalAlignment="Center"
+                                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                            CornerRadius="4"
+                                            Visibility="{x:Bind HasUpdate, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                            <TextBlock
+                                                FontSize="11"
+                                                Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                Text="{x:Bind UpdateBadgeText, Mode=OneWay}" />
+                                        </Border>
+                                        <Border
+                                            Padding="6,1"
+                                            VerticalAlignment="Center"
+                                            Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                                            CornerRadius="4"
+                                            Visibility="{x:Bind IsEnabledConflict, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                            <TextBlock
+                                                FontSize="11"
+                                                Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                Text="版本冲突" />
+                                        </Border>
+                                        <Border
+                                            Padding="6,1"
+                                            VerticalAlignment="Center"
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="4"
+                                            Visibility="{x:Bind IsSoftDuplicate, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                            <TextBlock
+                                                FontSize="11"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind DuplicateBadgeText, Mode=OneWay}" />
+                                        </Border>
+                                    </StackPanel>
                                 </Grid>
 
                                 <TextBlock

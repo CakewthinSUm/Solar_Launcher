@@ -25,7 +25,8 @@ public sealed record ContentUpdateCheckResult(
 public sealed record ContentUpdateApplyResult(
     ContentPack Pack,
     ContentMetadata Metadata,
-    ContentOnlineMatch OnlineMatch);
+    ContentOnlineMatch OnlineMatch,
+    IReadOnlyList<string>? ArchivedBackupPaths = null);
 
 public interface IContentUpdateService
 {
@@ -42,7 +43,7 @@ public interface IContentUpdateService
         CancellationToken ct = default);
 
     /// <summary>
-    /// 安全应用一次更新：先下载新文件并校验 SHA-1，再备份旧文件、替换到位后清理备份，
+    /// 安全应用一次更新：先下载新文件并校验 SHA-1，再将旧文件原地归档为 <c>.bak</c> 备份，
     /// 同时保留原文件的 <c>.disabled</c> 启用/禁用状态。
     /// </summary>
     Task<ContentUpdateApplyResult> ApplyUpdateAsync(
@@ -52,6 +53,21 @@ public interface IContentUpdateService
         ContentOnlineMatch currentMatch,
         ModVersion targetVersion,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// 安全应用一次更新，并一并将同模组的其他旧版文件归档为 <c>.bak</c>。
+    /// 若传入 <paramref name="targetGameVersion"/>，替换前会校验新 jar 内声明的加载器版本下限。
+    /// </summary>
+    Task<ContentUpdateApplyResult> ApplyUpdateAsync(
+        ContentKind kind,
+        string gameDirectory,
+        ContentPack currentPack,
+        ContentOnlineMatch currentMatch,
+        ModVersion targetVersion,
+        IReadOnlyList<ContentPack>? extraObsoletePacks,
+        GameVersion? targetGameVersion = null,
+        CancellationToken ct = default) =>
+        ApplyUpdateAsync(kind, gameDirectory, currentPack, currentMatch, targetVersion, ct);
 }
 
 public sealed class ContentUpdateService(
@@ -216,12 +232,23 @@ public sealed class ContentUpdateService(
             Message: $"发现适配 {envLabel} 的新版本：{FormatVersion(best)}");
     }
 
+    public Task<ContentUpdateApplyResult> ApplyUpdateAsync(
+        ContentKind kind,
+        string gameDirectory,
+        ContentPack currentPack,
+        ContentOnlineMatch currentMatch,
+        ModVersion targetVersion,
+        CancellationToken ct = default) =>
+        ApplyUpdateAsync(kind, gameDirectory, currentPack, currentMatch, targetVersion, extraObsoletePacks: null, targetGameVersion: null, ct);
+
     public async Task<ContentUpdateApplyResult> ApplyUpdateAsync(
         ContentKind kind,
         string gameDirectory,
         ContentPack currentPack,
         ContentOnlineMatch currentMatch,
         ModVersion targetVersion,
+        IReadOnlyList<ContentPack>? extraObsoletePacks,
+        GameVersion? targetGameVersion = null,
         CancellationToken ct = default)
     {
         if (currentPack.IsDirectory || kind == ContentKind.Saves)
@@ -247,19 +274,29 @@ public sealed class ContentUpdateService(
 
         // 先下载到唯一临时文件并校验 SHA-1，避免失败/取消或文件被占用时损坏旧文件或留下重复 mod
         var stagingPath = Path.Combine(contentDir, $".{Path.GetFileName(safeTarget)}.{Guid.NewGuid():N}.updating");
-        var backupPath = $"{oldPath}.{Guid.NewGuid():N}.bak";
-        var movedOldToBackup = false;
+        var tempOldPath = Path.Combine(contentDir, $".{Path.GetFileName(oldPath)}.{Guid.NewGuid():N}.updating-old");
+        var movedOldToTemp = false;
+        var archivedPaths = new List<string>();
 
         try
         {
             await downloader.DownloadAsync(targetVersion.File, stagingPath, ct).ConfigureAwait(false);
 
+            if (kind == ContentKind.Mods && targetGameVersion is not null)
+            {
+                var compat = ModLoaderCompatibilityChecker.Check(stagingPath, targetGameVersion);
+                if (!compat.IsCompatible)
+                {
+                    throw new InvalidOperationException(compat.Reason ?? "新版本与当前加载器版本不兼容，已取消替换。");
+                }
+            }
+
             if (File.Exists(oldPath))
             {
                 try
                 {
-                    File.Move(oldPath, backupPath);
-                    movedOldToBackup = true;
+                    File.Move(oldPath, tempOldPath);
+                    movedOldToTemp = true;
                 }
                 catch (IOException ex)
                 {
@@ -270,7 +307,7 @@ public sealed class ContentUpdateService(
             // 如果目标位置已有同名文件（非原文件本身），也安全替换
             if (File.Exists(safeTarget) && !string.Equals(safeTarget, oldPath, StringComparison.OrdinalIgnoreCase))
             {
-                var conflictBackup = $"{safeTarget}.{Guid.NewGuid():N}.conflict";
+                var conflictBackup = Path.Combine(contentDir, $".{Path.GetFileName(safeTarget)}.{Guid.NewGuid():N}.conflict");
                 File.Move(safeTarget, conflictBackup);
                 try
                 {
@@ -288,17 +325,57 @@ public sealed class ContentUpdateService(
                 File.Move(stagingPath, safeTarget, overwrite: true);
             }
 
-            if (movedOldToBackup)
+            if (movedOldToTemp)
             {
-                TryDelete(backupPath);
+                var finalBackupPath = ContentBackupHelper.BuildBackupPath(oldPath);
+                try
+                {
+                    File.Move(tempOldPath, finalBackupPath);
+                    archivedPaths.Add(finalBackupPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogWarning(ex, "将旧版本归档为 .bak 失败: {Path}", finalBackupPath);
+                    TryDelete(tempOldPath);
+                }
+            }
+
+            if (extraObsoletePacks is { Count: > 0 })
+            {
+                foreach (var extra in extraObsoletePacks)
+                {
+                    if (extra.IsDirectory)
+                    {
+                        continue;
+                    }
+
+                    var extraFull = Path.GetFullPath(extra.FullPath);
+                    if (string.Equals(extraFull, oldPath, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(extraFull, safeTarget, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        if (ContentBackupHelper.ArchiveToBackup(contentDir, extraFull) is { } extraBackup)
+                        {
+                            archivedPaths.Add(extraBackup);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                    {
+                        logger.LogWarning(ex, "归档同模组旧版本失败: {Path}", extraFull);
+                    }
+                }
             }
         }
         catch
         {
             TryDelete(stagingPath);
-            if (movedOldToBackup && !File.Exists(oldPath))
+            if (movedOldToTemp && !File.Exists(oldPath))
             {
-                TryMoveBack(backupPath, oldPath);
+                TryMoveBack(tempOldPath, oldPath);
             }
 
             throw;
@@ -332,8 +409,8 @@ public sealed class ContentUpdateService(
             ReleaseType = targetVersion.ReleaseType,
         };
 
-        logger.LogInformation("已更新 {Title} → {File}", currentMatch.Project.Title, updatedPack.Name);
-        return new ContentUpdateApplyResult(updatedPack, updatedMetadata, updatedMatch);
+        logger.LogInformation("已更新 {Title} → {File}（已备份 {BackupCount} 个旧文件）", currentMatch.Project.Title, updatedPack.Name, archivedPaths.Count);
+        return new ContentUpdateApplyResult(updatedPack, updatedMetadata, updatedMatch, archivedPaths);
     }
 
     internal static bool IsStrictlyCompatible(ModVersion version, bool isMod, string mcVersion, ModLoader? loader)

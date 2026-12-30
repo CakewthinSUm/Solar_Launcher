@@ -49,7 +49,8 @@ public interface IModInstaller
 public sealed class ModInstaller(
     MinecraftPaths paths,
     IModFileDownloader downloader,
-    ILogger<ModInstaller> logger) : IModInstaller
+    ILogger<ModInstaller> logger,
+    IContentMetadataReader? metadataReader = null) : IModInstaller
 {
     /// <summary>版本为空时用共享游戏目录；否则用版本实际使用的目录。</summary>
     private string ResolveRoot(GameVersion? instance) =>
@@ -181,6 +182,11 @@ public sealed class ModInstaller(
             await downloader.DownloadAsync(version.File, target, ct).ConfigureAwait(false);
             TryDeleteDisabledSibling(disabledTarget);
 
+            if (type == ModProjectType.Mod && metadataReader is not null)
+            {
+                ArchiveObsoleteModVersions(directory, target);
+            }
+
             installed++;
             files.Add(version.File.FileName);
             logger.LogInformation("已安装 {Type} {Name} → {Path}", type.DisplayName(), item.Project.Title, target);
@@ -234,6 +240,42 @@ public sealed class ModInstaller(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             logger.LogWarning(ex, "覆盖安装后删除旧禁用文件失败: {Path}", disabledTarget);
+        }
+    }
+
+    private void ArchiveObsoleteModVersions(string directory, string newTargetPath)
+    {
+        if (metadataReader is null || !File.Exists(newTargetPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var info = new FileInfo(newTargetPath);
+            var pack = new ContentPack(info.Name, newTargetPath, IsDirectory: false, info.Length, info.LastWriteTimeUtc);
+            var metadata = metadataReader.Read(ContentKind.Mods, pack, computeHash: false);
+            var siblings = ModIdentityMatcher.FindSameModFilesInDirectory(
+                directory, metadataReader, metadata.ModId, newTargetPath);
+
+            foreach (var sibling in siblings)
+            {
+                try
+                {
+                    if (ContentBackupHelper.ArchiveToBackup(directory, sibling.FullPath) is { } backupPath)
+                    {
+                        logger.LogInformation("已静默备份旧版 Mod: {Old} → {Backup}", sibling.Name, Path.GetFileName(backupPath));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    logger.LogWarning(ex, "静默备份旧版 Mod 失败: {Path}", sibling.FullPath);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            logger.LogWarning(ex, "扫描旧版 Mod 失败: {Path}", newTargetPath);
         }
     }
 }

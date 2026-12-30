@@ -67,11 +67,8 @@ public sealed partial class HomePage : PageBase
     private void GoToManage_Click(object sender, RoutedEventArgs e) =>
         (App.MainWindow as MainWindow)?.NavigateToManage();
 
-    private void GoToAccounts_Click(object sender, RoutedEventArgs e)
-    {
-        AccountFlyout.Hide();
+    private void GoToAccounts_Click(object sender, RoutedEventArgs e) =>
         (App.MainWindow as MainWindow)?.NavigateToAccounts();
-    }
 
     private void GoToSettings_Click(object sender, RoutedEventArgs e) =>
         (App.MainWindow as MainWindow)?.NavigateToSettings();
@@ -87,15 +84,6 @@ public sealed partial class HomePage : PageBase
         if (ViewModel.SelectedVersion is { } version)
         {
             (App.MainWindow as MainWindow)?.NavigateToVersionSetup(version.Id);
-        }
-    }
-
-    private void AccountItem_Click(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is HomeAccountItem item)
-        {
-            ViewModel.SwitchAccountCommand.Execute(item.Id);
-            AccountFlyout.Hide();
         }
     }
 

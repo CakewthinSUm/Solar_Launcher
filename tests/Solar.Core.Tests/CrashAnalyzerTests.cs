@@ -152,6 +152,115 @@ public sealed class CrashAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public void DetectsFabricLoaderTooLowAndCleansLog4jXml()
+    {
+        var gameDir = CreateGameDir("fabric-loader-low");
+        var logPath = Path.Combine(_root, "fabric-loader-low.log");
+        File.WriteAllText(logPath, """
+          <log4j:Event logger="FabricLoader/Resolution" timestamp="1" level="INFO" thread="main">
+            <log4j:Message><![CDATA[Fix: add [], remove [], replace [[fabricloader 0.19.3] -> add:fabricloader 0.20.1 ([[0.20.1,∞)])]]]></log4j:Message>
+          </log4j:Event>
+          <log4j:Event logger="FabricLoader" timestamp="2" level="ERROR" thread="main">
+            <log4j:Message><![CDATA[Incompatible mods found!]]></log4j:Message>
+            <log4j:Throwable><![CDATA[net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+        A potential solution has been determined, this may resolve your problem:
+        	 - Replace mod 'Fabric Loader' (fabricloader) 0.19.3 with version 0.20.1 or later.
+        More details:
+        	 - Mod 'Sodium Extra' (sodium-extra) 0.9.6+mc1.21.11 requires version 0.20.1 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.3!]]></log4j:Throwable>
+          </log4j:Event>
+        """);
+
+        var result = _analyzer.Analyze(new CrashAnalysisContext(
+            CreateVersion(),
+            gameDir,
+            logPath,
+            DateTimeOffset.Now.AddSeconds(-4),
+            DateTimeOffset.Now,
+            ExitCode: 1,
+            OccurredDuringStartup: true));
+
+        Assert.Equal(CrashCauseKind.ModDependencyOrConflict, result.Kind);
+        Assert.Equal("Fabric Loader 版本过低", result.Title);
+        Assert.Contains("0.19.3", result.Summary);
+        Assert.Contains("0.20.1", result.Summary);
+        Assert.Contains("Sodium Extra", result.Summary);
+        Assert.DoesNotContain("<log4j:Event", result.KeyLogExcerpt);
+    }
+
+    [Fact]
+    public void DetectsMissingRequiredDependencyConcisely()
+    {
+        var gameDir = CreateGameDir("missing-dep");
+        var logPath = Path.Combine(_root, "missing-dep.log");
+        File.WriteAllLines(logPath, [
+            "net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!",
+            " - Mod 'Sodium' (sodium) 0.6.13 requires version 0.115.0 or later of 'Fabric API' (fabric-api), which is missing!",
+        ]);
+
+        var result = _analyzer.Analyze(new CrashAnalysisContext(
+            CreateVersion(),
+            gameDir,
+            logPath,
+            DateTimeOffset.Now.AddSeconds(-4),
+            DateTimeOffset.Now,
+            ExitCode: 1,
+            OccurredDuringStartup: true));
+
+        Assert.Equal(CrashCauseKind.ModDependencyOrConflict, result.Kind);
+        Assert.Equal("缺少前置模组", result.Title);
+        Assert.Contains("Fabric API", result.Summary);
+    }
+
+    [Fact]
+    public void DetectsDuplicateModsConcisely()
+    {
+        var gameDir = CreateGameDir("dup-mods");
+        var logPath = Path.Combine(_root, "dup-mods.log");
+        File.WriteAllLines(logPath, [
+            "net.minecraftforge.fml.loading.moddiscovery.InvalidModFileException: Duplicate mod id: sodium",
+            "DuplicateModsFoundException",
+        ]);
+
+        var result = _analyzer.Analyze(new CrashAnalysisContext(
+            CreateVersion(),
+            gameDir,
+            logPath,
+            DateTimeOffset.Now.AddSeconds(-4),
+            DateTimeOffset.Now,
+            ExitCode: 1,
+            OccurredDuringStartup: true));
+
+        Assert.Equal(CrashCauseKind.ModDependencyOrConflict, result.Kind);
+        Assert.Equal("存在重复模组", result.Title);
+        Assert.Contains("sodium", result.Summary, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void DetectsMinecraftVersionMismatchConcisely()
+    {
+        var gameDir = CreateGameDir("mc-mismatch");
+        var logPath = Path.Combine(_root, "mc-mismatch.log");
+        File.WriteAllLines(logPath, [
+            "net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!",
+            " - Mod 'Litematica Printer' (litematica-printer) 1.3-beta.4 requires any version between 1.21.9 (inclusive) and 1.21.10 (inclusive) of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.11!",
+        ]);
+
+        var result = _analyzer.Analyze(new CrashAnalysisContext(
+            CreateVersion(),
+            gameDir,
+            logPath,
+            DateTimeOffset.Now.AddSeconds(-4),
+            DateTimeOffset.Now,
+            ExitCode: 1,
+            OccurredDuringStartup: true));
+
+        Assert.Equal(CrashCauseKind.ModDependencyOrConflict, result.Kind);
+        Assert.Equal("模组与游戏版本不兼容", result.Title);
+        Assert.Contains("Litematica Printer", result.Summary);
+        Assert.Contains("1.21.11", result.Summary);
+    }
+
+    [Fact]
     public void DetectsMixinFailureAndExtractsModFromMixinConfig()
     {
         var gameDir = CreateGameDir("mixin");

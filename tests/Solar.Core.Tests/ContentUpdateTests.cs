@@ -223,6 +223,12 @@ public sealed class ContentUpdateTests : IDisposable
         Assert.Equal(newBytes, File.ReadAllBytes(applied.Pack.FullPath));
         Assert.Equal("v2", applied.OnlineMatch.VersionId);
         Assert.Equal(newSha1, applied.Metadata.Sha1);
+
+        var expectedBackup = Path.Combine(modsDir, "demo-1.0.0.jar.bak");
+        Assert.True(File.Exists(expectedBackup));
+        Assert.Equal("old-content", File.ReadAllText(expectedBackup));
+        Assert.NotNull(applied.ArchivedBackupPaths);
+        Assert.Contains(expectedBackup, applied.ArchivedBackupPaths);
     }
 
     [Fact]

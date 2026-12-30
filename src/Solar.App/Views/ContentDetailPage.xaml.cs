@@ -98,6 +98,22 @@ public sealed partial class ContentDetailPage : PageBase
         }
     }
 
+    private void RestoreBackup_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ContentBackupItemViewModel backup })
+        {
+            ViewModel.RestoreBackupCommand.Execute(backup);
+        }
+    }
+
+    private void DeleteBackup_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ContentBackupItemViewModel backup })
+        {
+            ViewModel.DeleteBackupCommand.Execute(backup);
+        }
+    }
+
     private void SearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter && ViewModel.HasSearchQuery && !ViewModel.IsSearching)

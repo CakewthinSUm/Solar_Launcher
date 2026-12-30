@@ -96,7 +96,7 @@ public sealed class GameDownloader(
 
         var installer = new ParallelGameInstaller(
             maxChecker: 4,
-            maxDownloader: Math.Clamp(settings.Current.DownloadThreads, 1, 32),
+            maxDownloader: Math.Clamp(settings.Current.DownloadThreads, 1, 64),
             boundedCapacity: 2048,
             downloadClient);
 
