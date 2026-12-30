@@ -1,13 +1,19 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using Solar.App.Services;
+using Solar.App.ViewModels;
 using Solar.App.Views;
+using Solar.Core.Accounts;
 using Solar.Core.Launch;
 
 namespace Solar.App;
@@ -61,6 +67,9 @@ public sealed partial class MainWindow : Window
     private readonly AppUpdateCoordinator _updateCoordinator = App.GetService<AppUpdateCoordinator>();
     private readonly GameProcessCoordinator _processCoordinator = App.GetService<GameProcessCoordinator>();
     private readonly McpHostCoordinator _mcpCoordinator = App.GetService<McpHostCoordinator>();
+    private readonly IAccountStore _accountStore = App.GetService<IAccountStore>();
+    private readonly IAvatarCacheService _avatarCache = App.GetService<IAvatarCacheService>();
+    private readonly ObservableCollection<HomeAccountItem> _sidebarAccounts = new();
 
     public MainWindow()
     {
@@ -89,6 +98,8 @@ public sealed partial class MainWindow : Window
         SyncUpdateInfoBar();
         RunningGamesListView.ItemsSource = _processCoordinator.RunningSessions;
         SyncRunningGamesPill();
+        SidebarAccountsListView.ItemsSource = _sidebarAccounts;
+        _ = RefreshSidebarAccountAsync();
 
         // 还没进过下载页时，点父项默认落在 Minecraft 分区
         _lastDownloadItem = MinecraftNavItem;
@@ -291,6 +302,7 @@ public sealed partial class MainWindow : Window
         // 这里同步一次参数，免得之后点侧边栏时把同一页误判成另一个分区。
         _currentParameter = e.Parameter;
         SyncNavSelection(e.SourcePageType, e.Parameter);
+        _ = RefreshSidebarAccountAsync();
     }
 
     private void SyncNavSelection(Type? pageType, object? parameter)
@@ -369,7 +381,129 @@ public sealed partial class MainWindow : Window
             case "manage":
                 NavigateTo(typeof(VersionsPage), null);
                 break;
+
+            case "sidebar-account":
+                _ = RefreshSidebarAccountAsync();
+                FlyoutBase.ShowAttachedFlyout(SidebarAccountNavItem);
+                break;
         }
+    }
+
+    public static Visibility VisibleIf(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility CollapsedIf(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
+
+    public static ImageSource? ToLocalImageSource(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(path, UriKind.Absolute, out var uri)
+            ? new BitmapImage(uri)
+            : null;
+    }
+
+    private async Task RefreshSidebarAccountAsync()
+    {
+        try
+        {
+            var accounts = await _accountStore.GetAllAsync();
+            var active = accounts.FirstOrDefault(a => a.Id == _accountStore.ActiveAccountId);
+
+            _sidebarAccounts.Clear();
+            foreach (var account in accounts)
+            {
+                var cached = _avatarCache.TryGetCachedPath(account.Id);
+                _sidebarAccounts.Add(new HomeAccountItem(account, account.Id == active?.Id, cached));
+            }
+
+            SidebarAccountsListView.Visibility = _sidebarAccounts.Count > 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            SidebarNoAccountsText.Visibility = _sidebarAccounts.Count > 0
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+
+            if (active is null)
+            {
+                SidebarAccountNameText.Text = "未登录";
+                ToolTipService.SetToolTip(SidebarAccountNavItem, "点击登录账户");
+                SidebarAccountNavItem.Icon = new FontIcon { Glyph = "\uE77B" };
+                return;
+            }
+
+            SidebarAccountNameText.Text = active.Username;
+            var subtitle = HomeViewModel.FormatAccountSubtitle(active.MicrosoftAccount, "微软正版");
+            ToolTipService.SetToolTip(SidebarAccountNavItem, $"{active.Username} · {subtitle}");
+
+            var activeAvatar = _avatarCache.TryGetCachedPath(active.Id);
+            ApplySidebarAvatarIcon(activeAvatar);
+
+            // 后台静默补全缺失的头像缓存
+            foreach (var item in _sidebarAccounts.ToList())
+            {
+                if (item.HasAvatar)
+                {
+                    continue;
+                }
+
+                var fetched = await _avatarCache.GetAvatarPathAsync(item.Id);
+                if (string.IsNullOrEmpty(fetched))
+                {
+                    continue;
+                }
+
+                item.AvatarPath = fetched;
+                if (item.Id == active.Id)
+                {
+                    ApplySidebarAvatarIcon(fetched);
+                }
+            }
+        }
+        catch
+        {
+            // 侧栏头像刷新失败不影响主导航流程
+        }
+    }
+
+    private void ApplySidebarAvatarIcon(string? avatarPath)
+    {
+        if (!string.IsNullOrEmpty(avatarPath) && File.Exists(avatarPath) && Uri.TryCreate(avatarPath, UriKind.Absolute, out var uri))
+        {
+            SidebarAccountNavItem.Icon = new BitmapIcon
+            {
+                UriSource = uri,
+                ShowAsMonochrome = false,
+            };
+        }
+        else
+        {
+            SidebarAccountNavItem.Icon = new FontIcon { Glyph = "\uE77B" };
+        }
+    }
+
+    private async void SidebarAccountItem_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not HomeAccountItem item)
+        {
+            return;
+        }
+
+        SidebarAccountFlyout.Hide();
+        await _accountStore.SetActiveAsync(item.Id);
+        await RefreshSidebarAccountAsync();
+        if (ContentFrame.Content is HomePage home)
+        {
+            home.ViewModel.RefreshCommand.Execute(null);
+        }
+    }
+
+    private void SidebarGoToAccounts_Click(object sender, RoutedEventArgs e)
+    {
+        SidebarAccountFlyout.Hide();
+        NavigateToAccounts();
     }
 
     /// <summary>

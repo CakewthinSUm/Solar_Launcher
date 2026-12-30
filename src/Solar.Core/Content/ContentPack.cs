@@ -34,6 +34,7 @@ public sealed record ContentPack(
     DateTimeOffset ModifiedAt)
 {
     public const string DisabledSuffix = ".disabled";
+    public const string BackupSuffix = ".bak";
 
     /// <summary>文件是否处于禁用状态（文件名以 <c>.disabled</c> 结尾）。</summary>
     public bool IsDisabled => !IsDirectory && Name.EndsWith(DisabledSuffix, StringComparison.OrdinalIgnoreCase);

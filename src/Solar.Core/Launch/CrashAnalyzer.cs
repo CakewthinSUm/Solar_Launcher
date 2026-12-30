@@ -110,8 +110,8 @@ public sealed partial class CrashAnalyzer : ICrashAnalyzer
         var hsErrText = ReadBoundedFile(hsErrLogPath);
         var latestLogText = string.IsNullOrWhiteSpace(launcherLogText) ? ReadBoundedFile(latestLogPath) : "";
 
-        var filteredLauncherLog = StripChatLines(launcherLogText);
-        var filteredLatestLog = StripChatLines(latestLogText);
+        var filteredLauncherLog = NormalizeLog4jXml(StripChatLines(launcherLogText));
+        var filteredLatestLog = NormalizeLog4jXml(StripChatLines(latestLogText));
         var combinedSearchText = string.Join(
             "\n",
             new[] { context.StartupFailureReason ?? "", crashReportText, hsErrText, filteredLauncherLog, filteredLatestLog }
@@ -273,21 +273,11 @@ public sealed partial class CrashAnalyzer : ICrashAnalyzer
                 "Incompatible mod set!",
                 "MissingModsException",
                 "Missing or unsupported mandatory dependencies",
-                "DuplicateModsFoundException"))
+                "DuplicateModsFoundException",
+                "Duplicate mod id",
+                "Found duplicate mods"))
         {
-            var modHint = suspectedMods.Count > 0
-                ? $"疑似涉及模组：{string.Join("、", suspectedMods)}。"
-                : "模组之间存在版本冲突、重复安装，或缺少必要的前置模组。";
-
-            return (
-                CrashCauseKind.ModDependencyOrConflict,
-                "模组前置缺失或版本冲突",
-                modHint,
-                [
-                    "核对上方「关键日志摘要」中提到的缺失前置模组（如 Fabric API、Architectury、GeckoLib 等）并补齐对应版本。",
-                    "检查是否混装了不同 Minecraft 版本或不同加载器（如把 Forge 模组放进 Fabric）的文件。",
-                    "如果存在重复模组（Duplicate mods），删除 mods 文件夹中较旧的副本。",
-                ]);
+            return DiagnoseModDependencyOrConflict(combined, suspectedMods);
         }
 
         if (ContainsAny(
@@ -302,16 +292,22 @@ public sealed partial class CrashAnalyzer : ICrashAnalyzer
                 ? $"Mixin 注入阶段发生冲突，疑似相关模组：{string.Join("、", suspectedMods)}。"
                 : "模组在字节码注入（Mixin）阶段发生冲突，通常由两个修改相同游戏逻辑的模组不兼容引起。";
 
+            var suggestions = new List<string>();
+            if (combined.Contains("optifine", StringComparison.OrdinalIgnoreCase))
+            {
+                suggestions.Add("检测到 OptiFine，与 Mixin / Sodium / Iris 存在较高冲突风险，建议移除后重新启动。");
+            }
+
+            suggestions.Add(suspectedMods.Count > 0
+                ? $"优先尝试更新或暂时禁用疑似模组（{string.Join("、", suspectedMods)}）后重新启动。"
+                : "尝试使用二分法逐批禁用近期新增或更新的模组以定位冲突源。");
+            suggestions.Add("确认 OptiFine / 渲染优化类模组与当前加载器及光影模组（Iris / Oculus）版本兼容。");
+
             return (
                 CrashCauseKind.ModMixinFailure,
                 "模组 Mixin 注入冲突",
                 modHint,
-                [
-                    suspectedMods.Count > 0
-                        ? $"优先尝试更新或暂时禁用疑似模组（{string.Join("、", suspectedMods)}）后重新启动。"
-                        : "尝试使用二分法逐批禁用近期新增或更新的模组以定位冲突源。",
-                    "确认 OptiFine / 渲染优化类模组与当前加载器及光影模组（Iris / Oculus）版本兼容。",
-                ]);
+                suggestions);
         }
 
         if (ContainsAny(
@@ -326,14 +322,20 @@ public sealed partial class CrashAnalyzer : ICrashAnalyzer
                 ? $"加载器在初始化模组时发生异常，疑似模组：{string.Join("、", suspectedMods)}。"
                 : "某个模组在初始化入口时抛出异常，导致游戏无法继续加载。";
 
+            var suggestions = new List<string>();
+            if (combined.Contains("optifine", StringComparison.OrdinalIgnoreCase))
+            {
+                suggestions.Add("检测到 OptiFine，与 Mixin / Sodium / Iris 存在较高冲突风险，建议移除后重新启动。");
+            }
+
+            suggestions.Add("查看关键日志摘要中异常堆栈指向的模组名称，检查其配置文件是否损坏或版本是否匹配。");
+            suggestions.Add("若仅服务端模组被错误放入客户端（或缺少客户端前置库），请移除对应模组后重试。");
+
             return (
                 CrashCauseKind.ModLoadingFailure,
                 "模组初始化加载失败",
                 modHint,
-                [
-                    "查看关键日志摘要中异常堆栈指向的模组名称，检查其配置文件是否损坏或版本是否匹配。",
-                    "若仅服务端模组被错误放入客户端（或缺少客户端前置库），请移除对应模组后重试。",
-                ]);
+                suggestions);
         }
 
         if (ContainsAny(
@@ -504,6 +506,16 @@ public sealed partial class CrashAnalyzer : ICrashAnalyzer
                 AddCandidate(m.Groups[1].Value);
             }
 
+            foreach (Match m in FabricResolutionModRegex().Matches(source))
+            {
+                var display = m.Groups[1].Value.Trim();
+                var id = m.Groups[2].Value.Trim();
+                if (!IgnoredModIds.Contains(id))
+                {
+                    AddCandidate($"{display} ({id})");
+                }
+            }
+
             if (found.Count >= 8)
             {
                 break;
@@ -663,6 +675,185 @@ public sealed partial class CrashAnalyzer : ICrashAnalyzer
         return total;
     }
 
+    private static (CrashCauseKind Kind, string Title, string Summary, IReadOnlyList<string> Suggestions) DiagnoseModDependencyOrConflict(
+        string combined,
+        IReadOnlyList<string> suspectedMods)
+    {
+        // 1. Fabric Loader 版本过低
+        var loaderMatches = FabricLoaderTooLowRegex().Matches(combined);
+        var replaceMatch = FabricReplaceLoaderRegex().Match(combined);
+        if (loaderMatches.Count > 0 || replaceMatch.Success)
+        {
+            var requiredVer = replaceMatch.Success
+                ? replaceMatch.Groups["req"].Value
+                : loaderMatches[0].Groups["req"].Value;
+            var currentVer = replaceMatch.Success
+                ? replaceMatch.Groups["cur"].Value
+                : loaderMatches[0].Groups["cur"].Value;
+
+            var culpritNames = loaderMatches
+                .Select(m => $"{m.Groups["name"].Value.Trim()} ({m.Groups["ver"].Value.Trim()})")
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var shown = culpritNames.Take(4).ToList();
+            var suffix = culpritNames.Count > 4 ? " 等" : "";
+
+            var summary = shown.Count > 0
+                ? $"当前 Fabric Loader {currentVer}，需要 ≥ {requiredVer}（{string.Join("、", shown)}{suffix}）。"
+                : $"当前 Fabric Loader {currentVer}，需要 ≥ {requiredVer}。";
+
+            return (
+                CrashCauseKind.ModDependencyOrConflict,
+                "Fabric Loader 版本过低",
+                summary,
+                [
+                    $"升级 Fabric Loader 至 {requiredVer} 或更高版本。",
+                    "或在「管理 → Mods」详情页的「旧版备份」中还原。",
+                ]);
+        }
+
+        // 2. 重复模组冲突
+        if (ContainsAny(combined, "DuplicateModsFoundException", "Duplicate mod id", "Found duplicate mods"))
+        {
+            var dupIds = DuplicateModIdRegex().Matches(combined)
+                .Select(m => m.Groups[1].Value.Trim())
+                .Where(id => !string.IsNullOrWhiteSpace(id) && !IgnoredModIds.Contains(id))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var shown = dupIds.Take(4).ToList();
+            var suffix = dupIds.Count > 4 ? " 等" : "";
+
+            var summary = shown.Count > 0
+                ? $"重复模组：{string.Join("、", shown)}{suffix}。"
+                : "mods 目录中存在重复启用的模组。";
+
+            return (
+                CrashCauseKind.ModDependencyOrConflict,
+                "存在重复模组",
+                summary,
+                [
+                    "在「管理 → Mods」点击「保留最新版」归档历史版本。",
+                ]);
+        }
+
+        // 3. 缺少必要前置模组
+        var fabricMissing = FabricMissingDepRegex().Matches(combined);
+        var forgeMissing = ForgeMissingDepRegex().Matches(combined);
+        if (fabricMissing.Count > 0 || forgeMissing.Count > 0)
+        {
+            var missingNames = new List<string>();
+            foreach (Match m in fabricMissing)
+            {
+                var dep = m.Groups["dep"].Value.Trim();
+                if (!missingNames.Contains(dep, StringComparer.OrdinalIgnoreCase))
+                {
+                    missingNames.Add(dep);
+                }
+            }
+
+            foreach (Match m in forgeMissing)
+            {
+                var dep = m.Groups["dep"].Value.Trim();
+                if (!missingNames.Contains(dep, StringComparer.OrdinalIgnoreCase))
+                {
+                    missingNames.Add(dep);
+                }
+            }
+
+            var shown = missingNames.Take(4).ToList();
+            var suffix = missingNames.Count > 4 ? " 等" : "";
+            return (
+                CrashCauseKind.ModDependencyOrConflict,
+                "缺少前置模组",
+                $"缺少前置：{string.Join("、", shown)}{suffix}。",
+                [
+                    $"前往「下载 → Mod」安装对应版本的 {string.Join("、", missingNames.Take(3))}。",
+                ]);
+        }
+
+        // 4. 模组与当前 Minecraft 版本不兼容
+        var fabricMcMismatch = FabricMcMismatchRegex().Matches(combined);
+        var forgeMcMismatch = ForgeMcMismatchRegex().Matches(combined);
+        if (fabricMcMismatch.Count > 0 || forgeMcMismatch.Count > 0)
+        {
+            var mismatchItems = new List<string>();
+            string? currentMc = null;
+            foreach (Match m in fabricMcMismatch)
+            {
+                currentMc ??= m.Groups["cur"].Value.Trim();
+                mismatchItems.Add($"{m.Groups["name"].Value.Trim()}（需要 {m.Groups["req"].Value.Trim()}）");
+            }
+
+            foreach (Match m in forgeMcMismatch)
+            {
+                mismatchItems.Add($"{m.Groups["name"].Value.Trim()}（需要 {m.Groups["req"].Value.Trim()}）");
+            }
+
+            var deduped = mismatchItems.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var shown = deduped.Take(4).ToList();
+            var suffix = deduped.Count > 4 ? " 等" : "";
+            var mcText = !string.IsNullOrEmpty(currentMc) ? $"（当前为 {currentMc}）" : "";
+            return (
+                CrashCauseKind.ModDependencyOrConflict,
+                "模组与游戏版本不兼容",
+                $"不兼容当前版本{mcText}：{string.Join("、", shown)}{suffix}。",
+                [
+                    "禁用或更换适配当前游戏版本的模组。",
+                ]);
+        }
+
+        // 5. 模组之间明确冲突
+        var conflictMatches = FabricIncompatibleWithRegex().Matches(combined);
+        if (conflictMatches.Count > 0)
+        {
+            var pairs = conflictMatches
+                .Select(m => $"{m.Groups["a"].Value.Trim()} ↔ {m.Groups["b"].Value.Trim()}")
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var shown = pairs.Take(4).ToList();
+            var suffix = pairs.Count > 4 ? " 等" : "";
+
+            return (
+                CrashCauseKind.ModDependencyOrConflict,
+                "模组之间存在冲突",
+                $"模组冲突：{string.Join("、", shown)}{suffix}。",
+                [
+                    "在「管理 → Mods」中禁用其中一方，或更新至兼容版本。",
+                ]);
+        }
+
+        var modHint = suspectedMods.Count > 0
+            ? $"疑似涉及模组：{string.Join("、", suspectedMods.Take(4))}。"
+            : "模组存在前置缺失、版本冲突或重复安装。";
+
+        return (
+            CrashCauseKind.ModDependencyOrConflict,
+            "模组前置缺失或版本冲突",
+            modHint,
+            [
+                "核对日志中的缺失前置或冲突模组并补齐/移除。",
+                "若存在重复模组，在「管理 → Mods」点击「保留最新版」。",
+            ]);
+    }
+
+    internal static string NormalizeLog4jXml(string text)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains("<log4j:Event", StringComparison.Ordinal))
+        {
+            return text;
+        }
+
+        return Log4jEventRegex().Replace(text, match =>
+        {
+            var level = match.Groups["level"].Value;
+            var logger = match.Groups["logger"].Value;
+            var msg = match.Groups["msg"].Value.Trim();
+            var thr = match.Groups["thr"].Success ? match.Groups["thr"].Value.Trim() : "";
+            var head = $"[{logger}/{level}]: {msg}";
+            return string.IsNullOrEmpty(thr) ? head : $"{head}\n{thr}";
+        });
+    }
+
     private static string StripChatLines(string text)
     {
         if (string.IsNullOrEmpty(text))
@@ -726,4 +917,34 @@ public sealed partial class CrashAnalyzer : ICrashAnalyzer
 
     [GeneratedRegex(@"Failure message:.*?\bfor mod\s+([a-zA-Z0-9_-]+)", RegexOptions.IgnoreCase)]
     private static partial Regex ForgeFailureForModRegex();
+
+    [GeneratedRegex(@"Mod '([^']+)' \(([a-zA-Z0-9_-]+)\)")]
+    private static partial Regex FabricResolutionModRegex();
+
+    [GeneratedRegex(@"Replace mod 'Fabric Loader' \(fabricloader\) (?<cur>[^\s]+) with version (?<req>[^\s]+) or later\.?")]
+    private static partial Regex FabricReplaceLoaderRegex();
+
+    [GeneratedRegex(@"Mod '(?<name>[^']+)' \([^)]+\) (?<ver>[^\s]+) requires version (?<req>[^\s]+) or later of mod 'Fabric Loader' \(fabricloader\), but only the wrong version is present: (?<cur>[^!\s]+)!?")]
+    private static partial Regex FabricLoaderTooLowRegex();
+
+    [GeneratedRegex(@"Mod '(?<mod>[^']+)' \([^)]+\) [^\r\n]*? requires (?<req>.+?) of '(?<dep>[^']+)' \([^)]+\), which is missing!")]
+    private static partial Regex FabricMissingDepRegex();
+
+    [GeneratedRegex(@"Mod (?<mod>[a-zA-Z0-9_-]+) requires (?<dep>[a-zA-Z0-9_-]+) (?<req>[^\r\n]+?)[\r\n]+\s*Currently, \k<dep> is not installed")]
+    private static partial Regex ForgeMissingDepRegex();
+
+    [GeneratedRegex(@"Mod '(?<name>[^']+)' \([^)]+\) [^\r\n]*? requires (?<req>.+?) of 'Minecraft' \(minecraft\), but only the wrong version is present: (?<cur>[^!\s]+)!?")]
+    private static partial Regex FabricMcMismatchRegex();
+
+    [GeneratedRegex(@"Mod (?<name>[a-zA-Z0-9_-]+) requires minecraft (?<req>[^\r\n]+)")]
+    private static partial Regex ForgeMcMismatchRegex();
+
+    [GeneratedRegex(@"Mod '(?<a>[^']+)' \([^)]+\) [^\r\n]*? is incompatible with [^\r\n]*? of mod '(?<b>[^']+)'")]
+    private static partial Regex FabricIncompatibleWithRegex();
+
+    [GeneratedRegex(@"(?:Duplicate mod id\s*:?|DuplicateModsFoundException[^\r\n]*?:)\s*'?([a-zA-Z0-9_-]+)'?", RegexOptions.IgnoreCase)]
+    private static partial Regex DuplicateModIdRegex();
+
+    [GeneratedRegex(@"<log4j:Event\s+logger=""(?<logger>[^""]*)""\s+[^>]*level=""(?<level>[^""]*)""[^>]*>\s*<log4j:Message><!\[CDATA\[(?<msg>[\s\S]*?)\]\]></log4j:Message>(?:\s*<log4j:Throwable><!\[CDATA\[(?<thr>[\s\S]*?)\]\]></log4j:Throwable>)?\s*</log4j:Event>", RegexOptions.Singleline)]
+    private static partial Regex Log4jEventRegex();
 }

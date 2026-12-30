@@ -455,6 +455,60 @@
                 </Border>
             </StackPanel>
 
+            <!-- 旧版备份（.bak） -->
+            <StackPanel
+                Spacing="8"
+                Visibility="{x:Bind ViewModel.HasBackups, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="旧版备份" />
+                <Border Style="{StaticResource SolarCardStyle}">
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.Backups, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ContentBackupItemViewModel">
+                                <Grid ColumnSpacing="12" Padding="0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock
+                                                FontFamily="Consolas"
+                                                IsTextSelectionEnabled="True"
+                                                Style="{StaticResource BodyTextBlockStyle}"
+                                                Text="{x:Bind FileName}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <Border
+                                                Padding="6,1"
+                                                VerticalAlignment="Center"
+                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                CornerRadius="4"
+                                                Visibility="{x:Bind HasVersion, Converter={StaticResource VisibleWhenTrue}}">
+                                                <TextBlock
+                                                    FontSize="11"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{x:Bind VersionText}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                            Text="{x:Bind MetaText}" />
+                                    </StackPanel>
+                                    <StackPanel
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Orientation="Horizontal"
+                                        Spacing="8">
+                                        <Button Click="RestoreBackup_Click" Content="还原" />
+                                        <Button Click="DeleteBackup_Click" Content="删除" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </StackPanel>
+
             <!-- 本地元数据 / 存档信息 -->
             <StackPanel Spacing="8">
                 <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind ViewModel.MetadataSectionTitle, Mode=OneWay}" />

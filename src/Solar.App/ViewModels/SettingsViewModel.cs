@@ -265,7 +265,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
                    || (NullIfBlank(ExtraJvmArguments) ?? "") != saved.ExtraJvmArguments
                    || (NullIfBlank(ExtraGameArguments) ?? "") != saved.ExtraGameArguments
                    || NormalizedVersionManifestUrl != saved.VersionManifestUrl
-                   || Math.Clamp(DownloadThreads, 1, 32) != saved.DownloadThreads
+                   || Math.Clamp(DownloadThreads, 1, 64) != saved.DownloadThreads
                    || NullIfBlank(DownloadMirrorUrl) != saved.DownloadMirrorUrl
                    || (VersionIsolationScope)Math.Clamp(DefaultIsolationIndex, 0, 4) != saved.DefaultIsolationScope
                    || (GameLanguage)Math.Clamp(GameLanguageIndex, 0, 2) != saved.GameLanguage
@@ -879,7 +879,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
         s.ExtraJvmArguments = NullIfBlank(ExtraJvmArguments) ?? "";
         s.ExtraGameArguments = NullIfBlank(ExtraGameArguments) ?? "";
         s.VersionManifestUrl = NormalizedVersionManifestUrl;
-        s.DownloadThreads = Math.Clamp(DownloadThreads, 1, 32);
+        s.DownloadThreads = Math.Clamp(DownloadThreads, 1, 64);
         s.DownloadMirrorUrl = NullIfBlank(DownloadMirrorUrl);
         s.DefaultIsolationScope = (VersionIsolationScope)Math.Clamp(DefaultIsolationIndex, 0, 4);
         s.GameLanguage = (GameLanguage)Math.Clamp(GameLanguageIndex, 0, 2);

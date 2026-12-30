@@ -26,6 +26,19 @@ public sealed partial class ContentPage : PageBase
         // 这一页要在 Mods / 资源包 / 光影 / 存档 之间切换。
         // 禁用页面缓存，保证每次重建时分区栏和当前激活版本状态都能可靠同步。
         NavigationCacheMode = NavigationCacheMode.Disabled;
+
+        ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+    }
+
+    private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ContentViewModel.StatusFilter)
+            && ViewModel.StatusFilter == ContentStatusFilter.All
+            && StatusFilterBar.Items.Count > 0
+            && !ReferenceEquals(StatusFilterBar.SelectedItem, StatusFilterBar.Items[0]))
+        {
+            StatusFilterBar.SelectedItem = StatusFilterBar.Items[0];
+        }
     }
 
     public new ContentViewModel ViewModel { get; }
@@ -176,6 +189,7 @@ public sealed partial class ContentPage : PageBase
             "Enabled" => ContentStatusFilter.Enabled,
             "Disabled" => ContentStatusFilter.Disabled,
             "Updatable" => ContentStatusFilter.Updatable,
+            "Duplicates" => ContentStatusFilter.Duplicates,
             _ => ContentStatusFilter.All,
         };
     }

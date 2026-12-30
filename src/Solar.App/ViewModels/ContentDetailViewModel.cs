@@ -20,6 +20,35 @@ public sealed record ContentDetailRequest(
     ContentOnlineMatch? OnlineMatch,
     ContentUpdateCheckResult? UpdateCheck = null);
 
+public sealed partial class ContentBackupItemViewModel(ContentPack pack, ContentMetadata metadata) : ObservableObject
+{
+    public ContentPack Pack { get; } = pack;
+
+    public ContentMetadata Metadata { get; } = metadata;
+
+    public string FileName => Pack.Name;
+
+    public string VersionText
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Metadata.Version))
+            {
+                return "";
+            }
+
+            var trimmed = Metadata.Version.Trim();
+            return trimmed.StartsWith('v') || trimmed.StartsWith('V') || trimmed.StartsWith("mc", StringComparison.OrdinalIgnoreCase)
+                ? trimmed
+                : $"v{trimmed}";
+        }
+    }
+
+    public bool HasVersion => !string.IsNullOrWhiteSpace(VersionText);
+
+    public string MetaText => $"{Pack.SizeText} · {Pack.ModifiedAt.LocalDateTime:yyyy-MM-dd HH:mm}";
+}
+
 public sealed partial class ContentSearchHitViewModel(ModProject project) : ObservableObject
 {
     private bool _iconFailed;
@@ -340,6 +369,10 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
 
     public ObservableCollection<ContentSearchHitViewModel> SearchResults { get; } = new();
 
+    public ObservableCollection<ContentBackupItemViewModel> Backups { get; } = new();
+
+    public bool HasBackups => Backups.Count > 0;
+
     public GameVersion? ActiveGameVersion { get; private set; }
 
     public Uri? HomepageUri => ParseHttpUri(HomepageUrl);
@@ -475,6 +508,15 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
         if (_pack is { IsDirectory: false })
         {
             _ = EnsureHashAndLookupAsync();
+            if (_section.Kind != ContentKind.Saves)
+            {
+                _ = LoadBackupsAsync();
+            }
+        }
+        else
+        {
+            Backups.Clear();
+            OnPropertyChanged(nameof(HasBackups));
         }
 
         return Task.CompletedTask;
@@ -611,6 +653,123 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
     }
 
     [RelayCommand]
+    private async Task RestoreBackupAsync(ContentBackupItemViewModel? backup)
+    {
+        if (_pack is null || backup is null || _section.Kind == ContentKind.Saves)
+        {
+            return;
+        }
+
+        try
+        {
+            ErrorMessage = null;
+            var restored = _content.RestoreBackup(_section.Kind, _gameDirectory, _pack, backup.Pack);
+            _pack = restored;
+            _metadata = await Task.Run(() => _metadataReader.Read(_section.Kind, restored, computeHash: true));
+            _onlineMatch = null;
+            _updateCheck = null;
+            _onlineIconFailed = false;
+            ApplyState();
+            await LoadBackupsAsync();
+            if (!string.IsNullOrWhiteSpace(_metadata.Sha1))
+            {
+                _ = RunHashLookupAsync(forceRefresh: false, showResultHint: false);
+            }
+
+            var label = !string.IsNullOrWhiteSpace(_metadata.Version) ? _metadata.Version : restored.Name;
+            StatusMessage = $"已还原至 {label}（原版本已备份为 .bak）。";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "还原备份失败: {Path}", backup.Pack.FullPath);
+            ErrorMessage = "还原备份失败：" + ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteBackupAsync(ContentBackupItemViewModel? backup)
+    {
+        if (backup is null)
+        {
+            return;
+        }
+
+        var confirmed = await _dialogs.ShowConfirmAsync(
+            "确认删除备份",
+            $"确定要删除备份文件“{backup.FileName}”吗？",
+            "删除",
+            "取消");
+        if (!confirmed)
+        {
+            return;
+        }
+
+        try
+        {
+            _content.Delete(_section.Kind, _gameDirectory, backup.Pack);
+            Backups.Remove(backup);
+            OnPropertyChanged(nameof(HasBackups));
+            StatusMessage = $"已删除备份 {backup.FileName}";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "删除备份失败: {Path}", backup.Pack.FullPath);
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    private async Task LoadBackupsAsync()
+    {
+        if (_pack is null || _pack.IsDirectory || _section.Kind == ContentKind.Saves || string.IsNullOrWhiteSpace(_gameDirectory))
+        {
+            Backups.Clear();
+            OnPropertyChanged(nameof(HasBackups));
+            return;
+        }
+
+        var kind = _section.Kind;
+        var gameDir = _gameDirectory;
+        var currentModId = ModIdentityMatcher.NormalizeModId(_metadata.ModId);
+        var currentBaseQuery = ContentMetadata.SuggestSearchQuery(FirstNonEmpty(_metadata.Name, _onlineMatch?.Project.Title), _pack.Name, _pack.IsDirectory);
+
+        var matched = await Task.Run(() =>
+        {
+            var allBackups = _content.ListBackups(kind, gameDir);
+            var list = new List<ContentBackupItemViewModel>();
+            foreach (var backup in allBackups)
+            {
+                var origName = ContentBackupHelper.GetOriginalFileNameFromBackup(backup.Name);
+                var proxyPack = backup with { Name = origName };
+                var meta = _metadataReader.Read(kind, proxyPack, computeHash: false);
+                var backupModId = ModIdentityMatcher.NormalizeModId(meta.ModId);
+
+                var isMatch = (currentModId is not null && backupModId is not null
+                               && string.Equals(currentModId, backupModId, StringComparison.Ordinal))
+                              || (currentModId is null && !string.IsNullOrWhiteSpace(currentBaseQuery)
+                                  && string.Equals(
+                                      ContentMetadata.SuggestSearchQuery(meta.Name, origName, isDirectory: false),
+                                      currentBaseQuery,
+                                      StringComparison.OrdinalIgnoreCase));
+
+                if (isMatch)
+                {
+                    list.Add(new ContentBackupItemViewModel(backup, meta));
+                }
+            }
+
+            return list;
+        });
+
+        Backups.Clear();
+        foreach (var item in matched)
+        {
+            Backups.Add(item);
+        }
+
+        OnPropertyChanged(nameof(HasBackups));
+    }
+
+    [RelayCommand]
     private async Task MatchByHashAsync()
     {
         if (_pack is null || _pack.IsDirectory)
@@ -684,7 +843,9 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
                 _gameDirectory,
                 _pack,
                 match,
-                candidate);
+                candidate,
+                extraObsoletePacks: null,
+                targetGameVersion: ActiveGameVersion);
 
             _pack = applied.Pack;
             _metadata = applied.Metadata;
@@ -695,7 +856,8 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
             _onlineIconFailed = false;
             ApplyState();
             UpdateStatusMessage = $"当前已是适配 {TargetEnvironmentText} 的最新版本。";
-            StatusMessage = $"已更新至 {applied.OnlineMatch.VersionNumber ?? candidate.Name}（文件名已同步刷新）。";
+            StatusMessage = $"已更新至 {applied.OnlineMatch.VersionNumber ?? candidate.Name}（旧版已备份为 .bak）。";
+            _ = LoadBackupsAsync();
         }
         catch (Exception ex)
         {

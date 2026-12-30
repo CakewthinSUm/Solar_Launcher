@@ -360,7 +360,7 @@ public sealed class EnvironmentTools(
 
         if (McpSchema.GetInt(args, "download_threads") is { } threads)
         {
-            s.DownloadThreads = Math.Clamp(threads, 1, 32);
+            s.DownloadThreads = Math.Clamp(threads, 1, 64);
         }
 
         if (McpSchema.HasKey(args, "download_mirror_url"))
