@@ -7,6 +7,7 @@ using Microsoft.UI.Windowing;
 using Solar.App.Formatting;
 using Solar.App.Services;
 using Solar.Core.Accounts;
+using Solar.Core.Content;
 using Solar.Core.Download;
 using Solar.Core.Java;
 using Solar.Core.Launch;
@@ -35,7 +36,11 @@ public sealed partial class HomeVersionCardItem : ObservableObject
 
     public string Name => Version.Name;
 
+    public ModLoader Loader => Version.Loader;
+
     public string Subtitle => $"{Version.MinecraftVersion} · {Version.DisplayLoader}{Version.IsolationBadge}";
+
+    public string MetaLine => $"{Version.MinecraftVersion} · {Version.DisplayLoader}{Version.IsolationBadge} · {LastPlayedText}";
 
     public string? IconPath => Version.IconPath;
 
@@ -82,12 +87,13 @@ public sealed partial class HomeViewModel : ViewModelBase
     /// <summary>下载与加载器会上报得很频繁，界面最多每 80ms 刷新一次。</summary>
     private const int UiSyncIntervalMs = 80;
 
-    private const int MaxQuickCards = 4;
+    private const int MaxQuickCards = 8;
 
     private static readonly TimeSpan LaunchStatusAutoDismissDelay = TimeSpan.FromSeconds(5);
 
     private readonly IVersionRepository _versions;
     private readonly IMinecraftFolderService _folders;
+    private readonly IContentManager _content;
     private readonly IJavaDetector _javaDetector;
     private readonly IGameLaunchService _launchService;
     private readonly IAccountStore _accounts;
@@ -114,14 +120,23 @@ public sealed partial class HomeViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(HasSelectedVersion))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionName))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMcText))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionLoader))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionLoaderText))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionIconPath))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionHasIcon))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionIsFavorite))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionLastPlayedText))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionLastPlayedSummary))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionSummary))]
     [NotifyPropertyChangedFor(nameof(IsolationHint))]
     [NotifyPropertyChangedFor(nameof(IsolationStatus))]
     private GameVersion? _SelectedVersion;
+
+    [ObservableProperty]
+    private string _activeFolderName = "";
+
+    [ObservableProperty]
+    private string _activeFolderPath = "";
 
     [ObservableProperty]
     private string _activeFolderSummary = "";
@@ -133,7 +148,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     private string _javaCardBadge = "检测中";
 
     [ObservableProperty]
-    private string _javaCardHeadline = "正在检测…";
+    private string _javaCardHeadline = "检测中…";
 
     [ObservableProperty]
     private string _javaCardDetail = "";
@@ -142,7 +157,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     private bool _hasJavaWarning;
 
     [ObservableProperty]
-    private string _memoryModeBadge = "自动分配";
+    private string _memoryModeBadge = "自动";
 
     [ObservableProperty]
     private string _memoryCardHeadline = "—";
@@ -152,6 +167,46 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _selectedVersionModsText = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasModCount))]
+    [NotifyPropertyChangedFor(nameof(ModCountText))]
+    [NotifyPropertyChangedFor(nameof(ModsActionLabel))]
+    private int _modCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSaveCount))]
+    [NotifyPropertyChangedFor(nameof(SaveCountText))]
+    [NotifyPropertyChangedFor(nameof(SavesActionLabel))]
+    private int _saveCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasResourcePackCount))]
+    [NotifyPropertyChangedFor(nameof(ResourcePackCountText))]
+    [NotifyPropertyChangedFor(nameof(ResourcePacksActionLabel))]
+    private int _resourcePackCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasShaderPackCount))]
+    [NotifyPropertyChangedFor(nameof(ShaderPackCountText))]
+    [NotifyPropertyChangedFor(nameof(ShaderPacksActionLabel))]
+    private int _shaderPackCount;
+
+    public bool HasModCount => ModCount > 0;
+    public string ModCountText => ModCount > 0 ? ModCount.ToString() : "";
+    public string ModsActionLabel => ModCount > 0 ? $"Mods ({ModCount})" : "Mods";
+
+    public bool HasSaveCount => SaveCount > 0;
+    public string SaveCountText => SaveCount > 0 ? SaveCount.ToString() : "";
+    public string SavesActionLabel => SaveCount > 0 ? $"存档 ({SaveCount})" : "存档";
+
+    public bool HasResourcePackCount => ResourcePackCount > 0;
+    public string ResourcePackCountText => ResourcePackCount > 0 ? ResourcePackCount.ToString() : "";
+    public string ResourcePacksActionLabel => ResourcePackCount > 0 ? $"资源包 ({ResourcePackCount})" : "资源包";
+
+    public bool HasShaderPackCount => ShaderPackCount > 0;
+    public string ShaderPackCountText => ShaderPackCount > 0 ? ShaderPackCount.ToString() : "";
+    public string ShaderPacksActionLabel => ShaderPackCount > 0 ? $"光影 ({ShaderPackCount})" : "光影";
 
     [ObservableProperty]
     private bool _isFavoritesFilter;
@@ -257,6 +312,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     public HomeViewModel(
         IVersionRepository versions,
         IMinecraftFolderService folders,
+        IContentManager content,
         IJavaDetector javaDetector,
         IGameLaunchService launchService,
         IAccountStore accounts,
@@ -271,6 +327,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     {
         _versions = versions;
         _folders = folders;
+        _content = content;
         _javaDetector = javaDetector;
         _launchService = launchService;
         _accounts = accounts;
@@ -325,11 +382,13 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     public string VersionCountBadge => $"{Versions.Count} 个版本";
 
-    public string SelectedVersionName => SelectedVersion?.Name ?? "还没有版本";
+    public string SelectedVersionName => SelectedVersion?.Name ?? "未选择版本";
 
     public string SelectedVersionMcText => SelectedVersion is { } instance
         ? $"MC {instance.MinecraftVersion}"
         : "";
+
+    public ModLoader SelectedVersionLoader => SelectedVersion?.Loader ?? ModLoader.Vanilla;
 
     public string SelectedVersionLoaderText => SelectedVersion?.DisplayLoader ?? "";
 
@@ -337,7 +396,13 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     public bool SelectedVersionHasIcon => SelectedVersion?.HasIcon == true;
 
+    public bool SelectedVersionIsFavorite => SelectedVersion?.IsFavorite == true;
+
     public string SelectedVersionLastPlayedText => FormatLastPlayed(SelectedVersion?.LastPlayedAt);
+
+    public string SelectedVersionLastPlayedSummary => SelectedVersion?.LastPlayedAt is { } playedAt
+        ? $"上次运行 · {FormatLastPlayed(playedAt)}"
+        : "未运行";
 
     public bool HasLaunchStats => !string.IsNullOrWhiteSpace(LaunchStats);
 
@@ -355,19 +420,17 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     public string SelectedVersionSummary => SelectedVersion is { } instance
         ? $"{instance.MinecraftVersion} · {instance.DisplayLoader}"
-        : "先到“管理”创建一个版本";
+        : "暂无版本";
 
     /// <summary>主页只展示隔离状态，修改统一在「管理 → 版本 → 设置」里做。</summary>
     public string IsolationStatus => SelectedVersion is not { } version
         ? "—"
-        : version.VersionIsolation ? "已隔离" : "共享目录";
+        : version.VersionIsolation ? "版本隔离" : "共享目录";
 
-    /// <summary>状态下方的一行说明，解释当前版本实际用哪份游戏目录。</summary>
+    /// <summary>当前版本实际使用的游戏目录摘要。</summary>
     public string IsolationHint => SelectedVersion is not { } version
         ? ""
-        : version.VersionIsolation
-            ? "独立游戏目录，存档与模组存放在该版本文件夹内。"
-            : "与其它未隔离版本共用 .minecraft 存档、模组与配置。";
+        : version.VersionIsolation ? "独立目录" : "共享目录";
 
     partial void OnSelectedVersionChanged(GameVersion? value)
     {
@@ -403,7 +466,9 @@ public sealed partial class HomeViewModel : ViewModelBase
             ErrorMessage = null;
 
             var activeFolder = _folders.GetActiveFolder();
-            ActiveFolderSummary = $"当前目录：{activeFolder.Name} · {_folders.ResolvePath(activeFolder)}";
+            ActiveFolderName = activeFolder.Name;
+            ActiveFolderPath = _folders.ResolvePath(activeFolder);
+            ActiveFolderSummary = $"{activeFolder.Name} · {ActiveFolderPath}";
 
             var storedId = _folders.GetSelectedVersionId();
             var previousId = SelectedVersion?.Id;
@@ -583,6 +648,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         try
         {
             await _versions.SaveSettingsAsync(version);
+            OnPropertyChanged(nameof(SelectedVersionIsFavorite));
             RebuildQuickVersions();
             RebuildFilteredVersions();
         }
@@ -591,6 +657,18 @@ public sealed partial class HomeViewModel : ViewModelBase
             version.IsFavorite = !next;
             _logger.LogError(ex, "更新收藏状态失败: {VersionId}", version.Id);
             ErrorMessage = ex.Message;
+        }
+    }
+
+    public Task CommitSelectedVersionAsync() =>
+        _folders.SetSelectedVersionAsync(SelectedVersion?.Id);
+
+    [RelayCommand]
+    private async Task ToggleSelectedFavoriteAsync()
+    {
+        if (SelectedVersion is { } version)
+        {
+            await ToggleFavoriteAsync(version);
         }
     }
 
@@ -679,11 +757,30 @@ public sealed partial class HomeViewModel : ViewModelBase
     private void UpdateEnvironmentInfo()
     {
         var version = SelectedVersion;
-        var modCount = version is null
-            ? 0
-            : MemoryAllocationService.CountMods(_paths.ResolveGameDirectory(version.Id, version.VersionIsolation));
+        var gameDir = version is null
+            ? null
+            : _paths.ResolveGameDirectory(version.Id, version.VersionIsolation);
 
-        SelectedVersionModsText = modCount > 0 ? $"{modCount} 个 Mod" : "";
+        var modCount = gameDir is null
+            ? 0
+            : MemoryAllocationService.CountMods(gameDir);
+
+        if (gameDir is not null)
+        {
+            ModCount = _content.List(ContentKind.Mods, gameDir).Count;
+            SaveCount = _content.List(ContentKind.Saves, gameDir).Count;
+            ResourcePackCount = _content.List(ContentKind.ResourcePacks, gameDir).Count;
+            ShaderPackCount = _content.List(ContentKind.ShaderPacks, gameDir).Count;
+        }
+        else
+        {
+            ModCount = 0;
+            SaveCount = 0;
+            ResourcePackCount = 0;
+            ShaderPackCount = 0;
+        }
+
+        SelectedVersionModsText = ModCount > 0 ? $"{ModCount} Mods" : "";
 
         UpdateJavaCard(version);
         UpdateMemoryCard(version, modCount);
@@ -703,13 +800,15 @@ public sealed partial class HomeViewModel : ViewModelBase
             var incompatible = exists && matched is not null && requirement is not null && !requirement.IsSatisfiedBy(matched);
 
             HasJavaWarning = !exists || incompatible;
-            JavaCardBadge = !exists ? "路径无效" : incompatible ? "版本不兼容" : "版本自定义";
-            JavaCardHeadline = matched is not null ? $"Java {matched.MajorVersion} ({matched.Version})" : Path.GetFileName(path);
+            JavaCardBadge = !exists ? "路径无效" : incompatible ? "不兼容" : "独立";
+            JavaCardHeadline = matched is not null ? $"Java {matched.MajorVersion}" : Path.GetFileName(path);
             JavaCardDetail = !exists
-                ? $"找不到文件：{path}"
+                ? $"路径不存在：{path}"
                 : incompatible
                     ? $"需要 {requirement!.Describe()} · {path}"
-                    : path;
+                    : matched is not null
+                        ? $"Java {matched.Version} ({matched.ArchitectureLabel}) · {path}"
+                        : path;
             return;
         }
 
@@ -722,13 +821,15 @@ public sealed partial class HomeViewModel : ViewModelBase
             var incompatible = exists && matched is not null && requirement is not null && !requirement.IsSatisfiedBy(matched);
 
             HasJavaWarning = !exists || incompatible;
-            JavaCardBadge = !exists ? "路径无效" : incompatible ? "版本不兼容" : "全局自定义";
-            JavaCardHeadline = matched is not null ? $"Java {matched.MajorVersion} ({matched.Version})" : Path.GetFileName(path);
+            JavaCardBadge = !exists ? "路径无效" : incompatible ? "不兼容" : "手动";
+            JavaCardHeadline = matched is not null ? $"Java {matched.MajorVersion}" : Path.GetFileName(path);
             JavaCardDetail = !exists
-                ? $"找不到文件：{path}"
+                ? $"路径不存在：{path}"
                 : incompatible
                     ? $"需要 {requirement!.Describe()} · {path}"
-                    : path;
+                    : matched is not null
+                        ? $"Java {matched.Version} ({matched.ArchitectureLabel}) · {path}"
+                        : path;
             return;
         }
 
@@ -738,9 +839,9 @@ public sealed partial class HomeViewModel : ViewModelBase
             if (matched is not null)
             {
                 HasJavaWarning = false;
-                JavaCardBadge = isForcedAuto ? "版本自动匹配" : "已就绪";
-                JavaCardHeadline = $"Java {matched.MajorVersion} ({matched.Version})";
-                JavaCardDetail = $"满足 {requirement.Describe()} · {matched.ArchitectureLabel} · 已检测 {_detectedJavas.Count} 个运行时";
+                JavaCardBadge = isForcedAuto ? "独立" : "自动";
+                JavaCardHeadline = $"Java {matched.MajorVersion}";
+                JavaCardDetail = $"Java {matched.Version} ({matched.ArchitectureLabel}) · 满足 {requirement.Describe()}";
                 return;
             }
 
@@ -748,19 +849,15 @@ public sealed partial class HomeViewModel : ViewModelBase
             {
                 HasJavaWarning = false;
                 JavaCardBadge = "自动下载";
-                JavaCardHeadline = $"启动时自动下载 {requirement.Describe()}";
-                JavaCardDetail = _detectedJavas.Count == 0
-                    ? "本机未检测到 Java，启动游戏时将自动获取官方运行时"
-                    : $"已检测 {_detectedJavas.Count} 个运行时，但均不满足 {requirement.Describe()}，启动时将自动补齐";
+                JavaCardHeadline = requirement.Describe();
+                JavaCardDetail = $"未检测到兼容运行时，启动时自动下载 {requirement.Describe()}";
                 return;
             }
 
             HasJavaWarning = true;
-            JavaCardBadge = "缺少 Java";
-            JavaCardHeadline = $"需要 {requirement.Describe()}";
-            JavaCardDetail = _detectedJavas.Count == 0
-                ? "点击前往「设置」开启自动下载或指定 Java 路径"
-                : $"已检测 {_detectedJavas.Count} 个运行时，但均不满足要求";
+            JavaCardBadge = "缺失";
+            JavaCardHeadline = $"缺少 {requirement.Describe()}";
+            JavaCardDetail = "前往设置开启自动下载或指定 Java 路径";
             return;
         }
 
@@ -768,9 +865,9 @@ public sealed partial class HomeViewModel : ViewModelBase
         {
             var primary = _detectedJavas[0];
             HasJavaWarning = false;
-            JavaCardBadge = "已就绪";
-            JavaCardHeadline = $"Java {primary.MajorVersion} ({primary.Version})";
-            JavaCardDetail = $"已检测 {_detectedJavas.Count} 个运行时 · {primary.ArchitectureLabel} · 启动时自动匹配";
+            JavaCardBadge = "自动";
+            JavaCardHeadline = $"Java {primary.MajorVersion}";
+            JavaCardDetail = $"Java {primary.Version} ({primary.ArchitectureLabel}) · 共 {_detectedJavas.Count} 个运行时";
             return;
         }
 
@@ -778,15 +875,15 @@ public sealed partial class HomeViewModel : ViewModelBase
         {
             HasJavaWarning = false;
             JavaCardBadge = "自动下载";
-            JavaCardHeadline = "启动时自动下载 Java";
-            JavaCardDetail = "本机未检测到 Java，启动游戏时将自动获取官方运行时";
+            JavaCardHeadline = "自动获取";
+            JavaCardDetail = "启动时自动下载所需 Java 运行时";
             return;
         }
 
         HasJavaWarning = true;
-        JavaCardBadge = "未找到";
-        JavaCardHeadline = "未找到可用 Java";
-        JavaCardDetail = "点击前往「设置」开启自动下载或指定 Java 路径";
+        JavaCardBadge = "缺失";
+        JavaCardHeadline = "无可用 Java";
+        JavaCardDetail = "前往设置开启自动下载或指定 Java 路径";
     }
 
     private void UpdateMemoryCard(GameVersion? version, int modCount)
@@ -796,41 +893,40 @@ public sealed partial class HomeViewModel : ViewModelBase
         int effectiveMb;
         if (version?.MaxMemoryMb is { } versionOverride)
         {
-            MemoryModeBadge = "版本覆盖";
+            MemoryModeBadge = "独立";
             effectiveMb = MemoryAllocator.Clamp(versionOverride);
         }
         else if (_settings.Current.MemoryAllocationMode == MemoryAllocationMode.Manual)
         {
-            MemoryModeBadge = "手动固定";
+            MemoryModeBadge = "手动";
             effectiveMb = MemoryAllocator.Clamp(_settings.Current.MaxMemoryMb);
         }
         else
         {
-            MemoryModeBadge = "自动分配";
+            MemoryModeBadge = "自动";
             effectiveMb = MemoryAllocator.Recommend(systemMemory.TotalMb, systemMemory.AvailableMb, modCount);
         }
 
-        MemoryCardHeadline = FormatMemoryDisplay(effectiveMb);
+        MemoryCardHeadline = FormatMemoryGb(effectiveMb);
 
         if (systemMemory.TotalMb > 0)
         {
             var parts = new List<string>(3)
             {
+                $"上限 {effectiveMb} MB",
                 $"物理 {FormatMemoryGb(systemMemory.TotalMb)}",
                 $"可用 {FormatMemoryGb(systemMemory.AvailableMb)}",
             };
-            if (MemoryModeBadge == "自动分配" && modCount > 0)
+            if (MemoryModeBadge == "自动" && modCount > 0)
             {
-                parts.Add($"按 {modCount} 个 Mod 估算");
+                parts.Add($"{modCount} Mods");
             }
 
             MemoryCardDetail = string.Join(" · ", parts);
         }
         else
         {
-            MemoryCardDetail = modCount > 0
-                ? $"当前版本 {modCount} 个 Mod · 点击调整设置"
-                : "点击前往「设置」调整分配方式";
+            MemoryCardDetail = $"上限 {effectiveMb} MB";
         }
     }
 
@@ -846,7 +942,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     {
         if (lastPlayed is not { } time)
         {
-            return "尚未游玩";
+            return "未运行";
         }
 
         var elapsed = DateTimeOffset.Now - time;
@@ -889,7 +985,7 @@ public sealed partial class HomeViewModel : ViewModelBase
 
         if (!IsSignedIn)
         {
-            ErrorMessage = "还没有登录微软账户，请先到「账户」页登录后再启动。";
+            ErrorMessage = "未登录微软账户，请先登录。";
             return;
         }
 
@@ -1253,7 +1349,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         LaunchHeadline = "正在启动";
         LaunchingVersionName = $"{instance.Name} · {instance.MinecraftVersion} · {instance.DisplayLoader}";
         LaunchingVersionIconPath = instance.IconPath;
-        LaunchStageMessage = "正在准备启动…";
+        LaunchStageMessage = "准备启动…";
         LaunchDetail = "";
         LaunchStats = "";
         LaunchErrorMessage = "";

@@ -45,6 +45,14 @@ public sealed partial class HomePage : PageBase
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, SyncRecentFilterBar);
     }
 
+    private void HeroTitleColumn_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width > 0)
+        {
+            VersionTitleText.MaxWidth = Math.Max(120, e.NewSize.Width - 124);
+        }
+    }
+
     private void SyncRecentFilterBar()
     {
         var target = ViewModel.IsFavoritesFilter ? FavoritesFilterItem : RecentFilterItem;
@@ -78,6 +86,24 @@ public sealed partial class HomePage : PageBase
 
     private void GoToModDownload_Click(object sender, RoutedEventArgs e) =>
         (App.MainWindow as MainWindow)?.NavigateToModDownload();
+
+    private void OpenMods_Click(object sender, RoutedEventArgs e) =>
+        _ = NavigateToSelectedContentAsync("mods");
+
+    private void OpenSaves_Click(object sender, RoutedEventArgs e) =>
+        _ = NavigateToSelectedContentAsync("saves");
+
+    private void OpenResourcePacks_Click(object sender, RoutedEventArgs e) =>
+        _ = NavigateToSelectedContentAsync("resourcepacks");
+
+    private void OpenShaders_Click(object sender, RoutedEventArgs e) =>
+        _ = NavigateToSelectedContentAsync("shaderpacks");
+
+    private async Task NavigateToSelectedContentAsync(string sectionKey)
+    {
+        await ViewModel.CommitSelectedVersionAsync();
+        (App.MainWindow as MainWindow)?.NavigateToContent(sectionKey);
+    }
 
     private void OpenVersionSetup_Click(object sender, RoutedEventArgs e)
     {
@@ -218,7 +244,7 @@ public sealed partial class HomePage : PageBase
         }
     }
 
-    /// <summary>从 0 高度展开到内容高度，让「准备启动」卡片平滑长高。</summary>
+    /// <summary>从 0 高度展开到内容高度，让空状态提示平滑长高。</summary>
     private void ShowNoVersionWarning()
     {
         if (_warningVisible)
@@ -229,7 +255,6 @@ public sealed partial class HomePage : PageBase
         _warningVisible = true;
         StopWarningAnimation();
 
-        // 先量出自然高度，再立刻压回 0；同一轮布局里完成，不会闪一下完整高度
         NoVersionWarning.IsOpen = true;
         NoVersionWarning.Height = double.NaN;
         NoVersionWarning.Opacity = 1;
@@ -304,7 +329,6 @@ public sealed partial class HomePage : PageBase
             From = fromHeight,
             To = toHeight,
             Duration = new Duration(duration),
-            // 高度是布局属性，不开这个开关动画不会生效
             EnableDependentAnimation = true,
             EasingFunction = new CubicEase { EasingMode = easing },
         };
@@ -326,7 +350,6 @@ public sealed partial class HomePage : PageBase
         storyboard.Children.Add(opacityAnimation);
         storyboard.Completed += (_, _) =>
         {
-            // 被新的动画顶掉时不要收尾，否则会把新动画的起始状态改掉
             if (ReferenceEquals(_warningStoryboard, storyboard))
             {
                 _warningStoryboard = null;
