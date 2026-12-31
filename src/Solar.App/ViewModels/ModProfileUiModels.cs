@@ -54,7 +54,6 @@ public sealed partial class ModProfileChoiceItem : ObservableObject
         string environmentLabel,
         int modCount,
         bool isEnvironmentMatched,
-        bool isFreeMode = false,
         bool isActive = false,
         bool isNoneOption = false)
     {
@@ -63,7 +62,6 @@ public sealed partial class ModProfileChoiceItem : ObservableObject
         EnvironmentLabel = environmentLabel;
         ModCount = modCount;
         IsEnvironmentMatched = isEnvironmentMatched;
-        IsFreeMode = isFreeMode;
         _isActive = isActive;
         IsNoneOption = isNoneOption;
     }
@@ -80,8 +78,6 @@ public sealed partial class ModProfileChoiceItem : ObservableObject
 
     public bool IsEnvironmentMatched { get; }
 
-    public bool IsFreeMode { get; }
-
     [ObservableProperty]
     private bool _isActive;
 
@@ -92,21 +88,14 @@ public sealed partial class ModProfileChoiceItem : ObservableObject
 
     public bool IsRealProfile => !string.IsNullOrWhiteSpace(Id);
 
-    public string SubtitleText => IsFreeMode
-        ? "不约束启用列表"
-        : IsNoneOption
-            ? "启动时跟随当前激活的 Mod 集"
-            : $"{EnvironmentLabel} · {ModCount} 个 Mod";
+    public string SubtitleText => IsNoneOption
+        ? "启动时跟随当前激活的 Mod 集"
+        : $"{EnvironmentLabel} · {ModCount} 个 Mod";
 
     public string DisplayText
     {
         get
         {
-            if (IsFreeMode)
-            {
-                return Name;
-            }
-
             if (IsNoneOption)
             {
                 return Name;
@@ -116,9 +105,6 @@ public sealed partial class ModProfileChoiceItem : ObservableObject
             return $"{Name} · {ModCount} 个 Mod{envSuffix}";
         }
     }
-
-    public static ModProfileChoiceItem FreeMode() =>
-        new(null, "自由模式（不限集）", "", 0, isEnvironmentMatched: true, isFreeMode: true);
 
     public static ModProfileChoiceItem DoNotAutoSwitch() =>
         new(null, "不自动切换（跟随当前）", "", 0, isEnvironmentMatched: true, isNoneOption: true);

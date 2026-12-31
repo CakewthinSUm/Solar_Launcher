@@ -1335,14 +1335,8 @@ public sealed partial class ContentViewModel : ViewModelBase
 
     public async Task ActivateProfileAsync(string? profileId)
     {
-        if (ActiveVersion is null)
+        if (ActiveVersion is null || string.IsNullOrWhiteSpace(profileId))
         {
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(profileId))
-        {
-            await SwitchProfileInteractiveAsync(ModProfileChoiceItem.FreeMode());
             return;
         }
 
@@ -1353,9 +1347,6 @@ public sealed partial class ContentViewModel : ViewModelBase
             await SwitchProfileInteractiveAsync(choice);
         }
     }
-
-    [RelayCommand]
-    private async Task SwitchToFreeModeAsync() => await ActivateProfileAsync(null);
 
     [RelayCommand]
     private async Task EditProfileAsync(string? profileId = null)
@@ -1427,16 +1418,45 @@ public sealed partial class ContentViewModel : ViewModelBase
             return;
         }
 
-        _modProfiles.DeleteProfile(EffectiveGameDirectory, profile.Id);
-        if (string.Equals(_viewingProfileId, profile.Id, StringComparison.OrdinalIgnoreCase))
-        {
-            _viewingProfileId = null;
-        }
+        var gameDirectory = EffectiveGameDirectory;
+        var wasActive = string.Equals(profile.Id, _activeProfileId, StringComparison.OrdinalIgnoreCase);
 
-        RefreshProfileState();
-        RefreshDuplicateStates();
-        ApplyFilter();
-        StatusMessage = $"已删除 Mod 集「{profile.Name}」。";
+        try
+        {
+            using var _ = SuppressFileWatcher();
+            ErrorMessage = null;
+            _modProfiles.DeleteProfile(gameDirectory, profile.Id);
+
+            var afterConfig = _modProfiles.Load(gameDirectory);
+            var nextActive = string.IsNullOrWhiteSpace(afterConfig.ActiveProfileId)
+                ? null
+                : afterConfig.Profiles.FirstOrDefault(p => string.Equals(p.Id, afterConfig.ActiveProfileId, StringComparison.OrdinalIgnoreCase));
+
+            if (string.Equals(_viewingProfileId, profile.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                _viewingProfileId = nextActive?.Id;
+            }
+
+            if (wasActive)
+            {
+                ReloadPacks(reconcileActiveProfile: false);
+            }
+            else
+            {
+                RefreshProfileState();
+                RefreshDuplicateStates();
+                ApplyFilter();
+            }
+
+            StatusMessage = wasActive && nextActive is not null
+                ? $"已删除 Mod 集「{profile.Name}」，并已切换至「{nextActive.Name}」。"
+                : $"已删除 Mod 集「{profile.Name}」。";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "删除 Mod 集失败: {ProfileId}", profile.Id);
+            ErrorMessage = ex.Message;
+        }
     }
 
     [RelayCommand]
@@ -1634,7 +1654,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             if (string.Equals(latestConfig.ActiveProfileId, targetId, StringComparison.OrdinalIgnoreCase))
             {
                 _modProfiles.SwitchProfile(gameDirectory, targetId);
-                ReloadPacks();
+                ReloadPacks(reconcileActiveProfile: false);
             }
             else
             {
@@ -1704,7 +1724,13 @@ public sealed partial class ContentViewModel : ViewModelBase
                 _ => 0,
             },
         };
-        var activateCheck = new CheckBox { Content = "导入后立即切换为当前 Mod 集", IsChecked = false };
+        var isFirstProfile = !HasAnyProfiles;
+        var activateCheck = new CheckBox
+        {
+            Content = "导入后立即切换为当前 Mod 集",
+            IsChecked = isFirstProfile,
+            IsEnabled = !isFirstProfile,
+        };
 
         var panel = new StackPanel { Spacing = 10, MinWidth = 360 };
         panel.Children.Add(new TextBlock
@@ -1748,7 +1774,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             _ => null,
         };
         var mcVersion = string.IsNullOrWhiteSpace(mcBox.Text) ? null : mcBox.Text.Trim();
-        var activate = activateCheck.IsChecked == true;
+        var activate = isFirstProfile || activateCheck.IsChecked == true;
 
         var gameDirectory = EffectiveGameDirectory;
         var modsDir = Path.Combine(gameDirectory, ContentFolders.GetFolderName(ContentKind.Mods));
@@ -1793,7 +1819,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             IsViewingAllProfilesOverview = false;
             _viewingProfileId = created.Id;
             _initialViewSelected = true;
-            ReloadPacks();
+            ReloadPacks(reconcileActiveProfile: !activate);
             StatusMessage = activate
                 ? $"已从文件夹导入并切换至「{created.Name}」（{created.Entries.Count} 个 Mod）。"
                 : $"已从文件夹导入 Mod 集「{created.Name}」（{created.Entries.Count} 个 Mod）。";
@@ -2299,9 +2325,9 @@ public sealed partial class ContentViewModel : ViewModelBase
         _ = SwitchProfileInteractiveAsync(value);
     }
 
-    private async Task SwitchProfileInteractiveAsync(ModProfileChoiceItem target)
+    private async Task SwitchProfileInteractiveAsync(ModProfileChoiceItem? target)
     {
-        if (ActiveVersion is not { } version)
+        if (target is null || !target.IsRealProfile || ActiveVersion is not { } version)
         {
             return;
         }
@@ -2309,29 +2335,26 @@ public sealed partial class ContentViewModel : ViewModelBase
         var gameDirectory = EffectiveGameDirectory;
         var previousId = _activeProfileId;
 
-        if (target.IsRealProfile)
+        var config = _modProfiles.Load(gameDirectory);
+        var profile = config.Profiles.FirstOrDefault(p => string.Equals(p.Id, target.Id, StringComparison.OrdinalIgnoreCase));
+        if (profile is null)
         {
-            var config = _modProfiles.Load(gameDirectory);
-            var profile = config.Profiles.FirstOrDefault(p => string.Equals(p.Id, target.Id, StringComparison.OrdinalIgnoreCase));
-            if (profile is null)
-            {
-                RefreshProfileState();
-                return;
-            }
+            RefreshProfileState();
+            return;
+        }
 
-            var compat = _modProfiles.CheckCompatibility(profile, version);
-            if (!compat.IsCompatible)
+        var compat = _modProfiles.CheckCompatibility(profile, version);
+        if (!compat.IsCompatible)
+        {
+            var confirmed = await _dialogs.ShowConfirmAsync(
+                "Mod 集环境不匹配",
+                compat.WarningMessage ?? "当前 Mod 集与目标版本环境不匹配，仍要切换吗？",
+                "仍要切换",
+                "取消");
+            if (!confirmed)
             {
-                var confirmed = await _dialogs.ShowConfirmAsync(
-                    "Mod 集环境不匹配",
-                    compat.WarningMessage ?? "当前 Mod 集与目标版本环境不匹配，仍要切换吗？",
-                    "仍要切换",
-                    "取消");
-                if (!confirmed)
-                {
-                    RestoreSelectedProfileChoice(previousId);
-                    return;
-                }
+                RestoreSelectedProfileChoice(previousId);
+                return;
             }
         }
 
@@ -2339,7 +2362,7 @@ public sealed partial class ContentViewModel : ViewModelBase
         {
             using var _ = SuppressFileWatcher();
             ErrorMessage = null;
-            var result = _modProfiles.SwitchProfile(gameDirectory, target.Id);
+            var result = _modProfiles.SwitchProfile(gameDirectory, target.Id!);
 
             // 若当前版本已显式绑定过默认 Mod 集，手动切换后同步更新绑定，避免立即启动时又被切回去
             if (result.ActiveProfileId is not null && !string.IsNullOrWhiteSpace(version.DefaultModProfileId))
@@ -2354,16 +2377,9 @@ public sealed partial class ContentViewModel : ViewModelBase
                 _initialViewSelected = true;
             }
 
-            ReloadPacks();
-            if (result.ActiveProfileId is null)
-            {
-                StatusMessage = "已切换至自由模式（不限集）。";
-            }
-            else
-            {
-                var missingNote = result.MissingFiles.Count > 0 ? $"，缺失 {result.MissingFiles.Count} 项" : "";
-                StatusMessage = $"已切换至「{result.ActiveProfileName}」：启用 {result.EnabledCount}，移入仓库 {result.DisabledCount}{missingNote}。";
-            }
+            ReloadPacks(reconcileActiveProfile: false);
+            var missingNote = result.MissingFiles.Count > 0 ? $"，缺失 {result.MissingFiles.Count} 项" : "";
+            StatusMessage = $"已切换至「{result.ActiveProfileName}」：启用 {result.EnabledCount}，移入仓库 {result.DisabledCount}{missingNote}。";
         }
         catch (Exception ex)
         {
@@ -2450,7 +2466,6 @@ public sealed partial class ContentViewModel : ViewModelBase
         {
             ProfileChoices.Clear();
             SidebarProfiles.Clear();
-            ProfileChoices.Add(ModProfileChoiceItem.FreeMode());
             foreach (var profile in sortedProfiles)
             {
                 var item = ModProfileChoiceItem.FromProfile(profile, version, _activeProfileId);
@@ -2459,8 +2474,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             }
 
             SelectedProfileChoice = ProfileChoices.FirstOrDefault(p =>
-                                        string.Equals(p.Id, _activeProfileId, StringComparison.OrdinalIgnoreCase))
-                                    ?? ProfileChoices.FirstOrDefault();
+                                        string.Equals(p.Id, _activeProfileId, StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
@@ -2688,10 +2702,12 @@ public sealed partial class ContentViewModel : ViewModelBase
                 : Visibility.Collapsed;
         };
 
+        var isFirstProfile = config.Profiles.Count == 0;
         var activateCheck = new CheckBox
         {
             Content = "创建后立即切换为当前 Mod 集",
             IsChecked = true,
+            IsEnabled = !isFirstProfile,
         };
 
         var panel = new StackPanel { Spacing = 10, MinWidth = 360 };
@@ -2733,7 +2749,7 @@ public sealed partial class ContentViewModel : ViewModelBase
             _ => null,
         };
         var mcVersion = string.IsNullOrWhiteSpace(mcBox.Text) ? null : mcBox.Text.Trim();
-        var activate = activateCheck.IsChecked == true;
+        var activate = isFirstProfile || activateCheck.IsChecked == true;
 
         try
         {
@@ -2762,7 +2778,7 @@ public sealed partial class ContentViewModel : ViewModelBase
                 IsViewingAllProfilesOverview = false;
             }
 
-            ReloadPacks();
+            ReloadPacks(reconcileActiveProfile: !activate);
             StatusMessage = activate
                 ? $"已创建并切换至 Mod 集「{created.Name}」。"
                 : $"已创建 Mod 集「{created.Name}」。";
@@ -2893,11 +2909,43 @@ public sealed partial class ContentViewModel : ViewModelBase
                 "取消");
             if (confirmed)
             {
-                _modProfiles.DeleteProfile(gameDirectory, profile.Id);
-                RefreshProfileState();
-                RefreshDuplicateStates();
-                ApplyFilter();
-                StatusMessage = $"已删除 Mod 集「{profile.Name}」。";
+                var wasActive = string.Equals(profile.Id, _activeProfileId, StringComparison.OrdinalIgnoreCase);
+                try
+                {
+                    using var _ = SuppressFileWatcher();
+                    ErrorMessage = null;
+                    _modProfiles.DeleteProfile(gameDirectory, profile.Id);
+
+                    var afterConfig = _modProfiles.Load(gameDirectory);
+                    var nextActive = string.IsNullOrWhiteSpace(afterConfig.ActiveProfileId)
+                        ? null
+                        : afterConfig.Profiles.FirstOrDefault(p => string.Equals(p.Id, afterConfig.ActiveProfileId, StringComparison.OrdinalIgnoreCase));
+
+                    if (string.Equals(_viewingProfileId, profile.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _viewingProfileId = nextActive?.Id;
+                    }
+
+                    if (wasActive)
+                    {
+                        ReloadPacks(reconcileActiveProfile: false);
+                    }
+                    else
+                    {
+                        RefreshProfileState();
+                        RefreshDuplicateStates();
+                        ApplyFilter();
+                    }
+
+                    StatusMessage = wasActive && nextActive is not null
+                        ? $"已删除 Mod 集「{profile.Name}」，并已切换至「{nextActive.Name}」。"
+                        : $"已删除 Mod 集「{profile.Name}」。";
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "删除 Mod 集失败: {ProfileId}", profile.Id);
+                    ErrorMessage = ex.Message;
+                }
             }
         }
     }
@@ -2997,7 +3045,7 @@ public sealed partial class ContentViewModel : ViewModelBase
     [RelayCommand]
     private void Load() => ReloadPacks();
 
-    private void ReloadPacks()
+    private void ReloadPacks(bool reconcileActiveProfile = true)
     {
         CancelBackgroundWork();
         var generation = ++_loadGeneration;
@@ -3015,6 +3063,18 @@ public sealed partial class ContentViewModel : ViewModelBase
 
         var kind = Section.Kind;
         var canToggle = CanToggleEnabled;
+
+        if (kind == ContentKind.Mods && reconcileActiveProfile && !string.IsNullOrWhiteSpace(EffectiveGameDirectory))
+        {
+            try
+            {
+                _modProfiles.ReconcileActiveProfile(EffectiveGameDirectory, _metadataReader);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "同步当前 Mod 集与 mods 目录失败");
+            }
+        }
 
         try
         {

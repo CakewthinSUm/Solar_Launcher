@@ -125,7 +125,7 @@ public sealed class ModProfileServiceTests : IDisposable
 
         service.DeleteProfile(_root, created.Id);
         var reloaded = service.Load(_root);
-        Assert.Null(reloaded.ActiveProfileId);
+        Assert.Equal(copy.Id, reloaded.ActiveProfileId);
         Assert.Single(reloaded.Profiles);
         Assert.True(File.Exists(Path.Combine(_modsDir, "a.jar")));
     }
@@ -506,5 +506,159 @@ public sealed class ModProfileServiceTests : IDisposable
         var tomlMeta = reader.Read(ContentKind.Mods, tomlPack);
         Assert.Equal("Forge", tomlMeta.Loader);
         Assert.Equal("1.20.1+", tomlMeta.MinecraftVersion);
+    }
+
+    [Fact]
+    public void ReconcileActiveProfile_AddsExternalJarsAndIgnoresTempFiles()
+    {
+        WriteDummyJar(Path.Combine(_modsDir, "existing.jar"), "existing", "1.0");
+        var service = new ModProfileService();
+        var profile = service.CreateProfile(_root, "生电", "1.21.4", ModLoader.Fabric,
+            [new ModProfileEntry { FileName = "existing.jar", ModId = "existing" }], activate: true);
+
+        WriteDummyJar(Path.Combine(_modsDir, "added.jar"), "added", "1.0");
+        File.WriteAllText(Path.Combine(_modsDir, "old.jar.bak"), "bak");
+        File.WriteAllText(Path.Combine(_modsDir, ".hidden.jar"), "hidden");
+        File.WriteAllText(Path.Combine(_modsDir, "_temp.jar"), "temp");
+        File.WriteAllText(Path.Combine(_modsDir, "notes.txt"), "note");
+
+        var changed = service.ReconcileActiveProfile(_root, new StubMetadataReader());
+
+        Assert.True(changed);
+        var reloaded = service.Load(_root).Profiles.Single(p => p.Id == profile.Id);
+        Assert.Equal(2, reloaded.Entries.Count);
+        Assert.Contains(reloaded.Entries, e => e.FileName == "existing.jar");
+        Assert.Contains(reloaded.Entries, e => e.FileName == "added.jar");
+
+        Assert.False(service.ReconcileActiveProfile(_root));
+    }
+
+    [Fact]
+    public void ReconcileActiveProfile_RemovesDeletedAndDisabledOnlyFromActiveProfile()
+    {
+        WriteDummyJar(Path.Combine(_modsDir, "keep.jar"), "keep", "1.0");
+        WriteDummyJar(Path.Combine(_modsDir, "disabled.jar.disabled"), "disabled", "1.0");
+        var service = new ModProfileService();
+        var active = service.CreateProfile(_root, "当前集", "1.21.4", ModLoader.Fabric,
+        [
+            new ModProfileEntry { FileName = "keep.jar" },
+            new ModProfileEntry { FileName = "deleted.jar" },
+            new ModProfileEntry { FileName = "disabled.jar" },
+        ], activate: true);
+        var other = service.CreateProfile(_root, "其他集", "1.21.4", ModLoader.Fabric,
+        [
+            new ModProfileEntry { FileName = "deleted.jar" },
+            new ModProfileEntry { FileName = "disabled.jar" },
+        ], activate: false);
+
+        var changed = service.ReconcileActiveProfile(_root);
+
+        Assert.True(changed);
+        var config = service.Load(_root);
+        var updatedActive = config.Profiles.Single(p => p.Id == active.Id);
+        var updatedOther = config.Profiles.Single(p => p.Id == other.Id);
+        Assert.Single(updatedActive.Entries);
+        Assert.Equal("keep.jar", updatedActive.Entries[0].FileName);
+        Assert.Equal(2, updatedOther.Entries.Count);
+    }
+
+    [Fact]
+    public void ReconcileActiveProfile_ReturnsFalseWhenNoActiveProfile()
+    {
+        WriteDummyJar(Path.Combine(_modsDir, "a.jar"), "mod_a", "1.0");
+        var service = new ModProfileService();
+        var profile = service.CreateProfile(_root, "未激活", "1.21.4", ModLoader.Fabric, [], activate: false);
+
+        var changed = service.ReconcileActiveProfile(_root);
+
+        Assert.False(changed);
+        Assert.Empty(service.Load(_root).Profiles.Single(p => p.Id == profile.Id).Entries);
+    }
+
+    [Fact]
+    public void SwitchProfile_ReconcilesOutgoingActiveProfileBeforeSwitching()
+    {
+        Directory.CreateDirectory(_libraryDir);
+        var keepPath = Path.Combine(_modsDir, "keep.jar");
+        var removedPath = Path.Combine(_modsDir, "removed.jar");
+        var bOnlyPath = Path.Combine(_libraryDir, "b-only.jar");
+        WriteDummyJar(keepPath, "keep", "1.0");
+        WriteDummyJar(removedPath, "removed", "1.0");
+        WriteDummyJar(bOnlyPath, "b_only", "1.0");
+
+        var service = new ModProfileService();
+        var profileA = service.CreateProfile(_root, "A", "1.21.4", ModLoader.Fabric,
+        [
+            new ModProfileEntry { FileName = "keep.jar" },
+            new ModProfileEntry { FileName = "removed.jar" },
+        ], activate: true);
+        var profileB = service.CreateProfile(_root, "B", "1.21.4", ModLoader.Fabric,
+        [
+            new ModProfileEntry { FileName = "b-only.jar" },
+        ], activate: false);
+
+        // Simulate external changes in mods/ while A is active
+        File.Delete(removedPath);
+        WriteDummyJar(Path.Combine(_modsDir, "added.jar"), "added", "1.0");
+
+        // Switch A -> B: A should capture added.jar and drop removed.jar
+        service.SwitchProfile(_root, profileB.Id);
+        var afterSwitchToB = service.Load(_root).Profiles.Single(p => p.Id == profileA.Id);
+        Assert.Equal(2, afterSwitchToB.Entries.Count);
+        Assert.Contains(afterSwitchToB.Entries, e => e.FileName == "keep.jar");
+        Assert.Contains(afterSwitchToB.Entries, e => e.FileName == "added.jar");
+        Assert.DoesNotContain(afterSwitchToB.Entries, e => e.FileName == "removed.jar");
+        Assert.True(File.Exists(Path.Combine(_libraryDir, "added.jar")));
+        Assert.True(File.Exists(Path.Combine(_modsDir, "b-only.jar")));
+
+        // Switch B -> A: added.jar and keep.jar should come back to mods/
+        service.SwitchProfile(_root, profileA.Id);
+        Assert.True(File.Exists(Path.Combine(_modsDir, "keep.jar")));
+        Assert.True(File.Exists(Path.Combine(_modsDir, "added.jar")));
+        Assert.False(File.Exists(Path.Combine(_modsDir, "b-only.jar")));
+    }
+
+    [Fact]
+    public void DeleteProfile_LastActiveClearsActiveAndKeepsFiles_NonLastSwitchesOrBlocksWhenRunning()
+    {
+        Directory.CreateDirectory(_libraryDir);
+        WriteDummyJar(Path.Combine(_modsDir, "a.jar"), "mod_a", "1.0");
+        WriteDummyJar(Path.Combine(_libraryDir, "b.jar"), "mod_b", "1.0");
+
+        var dummyProcess = new GameProcessSession(
+            new GameVersion { Id = "v1", MinecraftVersion = "1.21.4" },
+            new LaunchedGame(System.Diagnostics.Process.GetCurrentProcess(), Path.Combine(_root, "dummy.log")),
+            _root,
+            "java",
+            2048);
+
+        var runningService = new ModProfileService(new StubProcessManager([dummyProcess]));
+        var pA = runningService.CreateProfile(_root, "A", "1.21.4", ModLoader.Fabric,
+            [new ModProfileEntry { FileName = "a.jar" }], activate: true);
+        var pB = runningService.CreateProfile(_root, "B", "1.21.4", ModLoader.Fabric,
+            [new ModProfileEntry { FileName = "b.jar" }], activate: false);
+
+        // Deleting active profile with another profile remaining fails while game is running without deleting A
+        Assert.Throws<InvalidOperationException>(() => runningService.DeleteProfile(_root, pA.Id));
+        var stillHasBoth = runningService.Load(_root);
+        Assert.Equal(2, stillHasBoth.Profiles.Count);
+        Assert.Equal(pA.Id, stillHasBoth.ActiveProfileId);
+
+        // Once game is closed, deleting active profile A auto-switches to B and moves files
+        var service = new ModProfileService();
+        service.DeleteProfile(_root, pA.Id);
+        var afterDeleteA = service.Load(_root);
+        Assert.Equal(pB.Id, afterDeleteA.ActiveProfileId);
+        Assert.Single(afterDeleteA.Profiles);
+        Assert.True(File.Exists(Path.Combine(_modsDir, "b.jar")));
+        Assert.True(File.Exists(Path.Combine(_libraryDir, "a.jar")));
+
+        // Deleting the last remaining active profile sets ActiveProfileId to null and leaves disk files intact
+        service.DeleteProfile(_root, pB.Id);
+        var afterDeleteB = service.Load(_root);
+        Assert.Null(afterDeleteB.ActiveProfileId);
+        Assert.Empty(afterDeleteB.Profiles);
+        Assert.True(File.Exists(Path.Combine(_modsDir, "b.jar")));
+        Assert.True(File.Exists(Path.Combine(_libraryDir, "a.jar")));
     }
 }

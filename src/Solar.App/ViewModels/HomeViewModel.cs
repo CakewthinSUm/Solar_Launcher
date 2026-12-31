@@ -812,9 +812,6 @@ public sealed partial class HomeViewModel : ViewModelBase
             ? null
             : config.Profiles.FirstOrDefault(p => string.Equals(p.Id, config.ActiveProfileId, StringComparison.OrdinalIgnoreCase));
 
-        HomeModProfiles.Add(ModProfileChoiceItem.FreeMode());
-        HomeModProfiles[0].IsActive = activeProfile is null;
-
         foreach (var profile in config.Profiles
                      .OrderByDescending(p => p.IsEnvironmentCompatible(version))
                      .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -822,59 +819,44 @@ public sealed partial class HomeViewModel : ViewModelBase
             HomeModProfiles.Add(ModProfileChoiceItem.FromProfile(profile, version, config.ActiveProfileId));
         }
 
-        if (activeProfile is not null)
-        {
-            ActiveModProfileBadgeText = activeProfile.Name;
-        }
-        else if (config.Profiles.Count > 0)
-        {
-            ActiveModProfileBadgeText = "Mod 集（自由）";
-        }
-        else
-        {
-            ActiveModProfileBadgeText = "Mod 集";
-        }
-
-        ShowModProfileBadge = version is not null && (modCount > 0 || config.Profiles.Count > 0);
+        ActiveModProfileBadgeText = activeProfile?.Name ?? "Mod 集";
+        ShowModProfileBadge = version is not null && config.Profiles.Count > 0;
     }
 
     [RelayCommand]
     private async Task SwitchHomeModProfileAsync(ModProfileChoiceItem? choice)
     {
-        if (choice is null || SelectedVersion is not { } version)
+        if (choice is null || !choice.IsRealProfile || SelectedVersion is not { } version)
         {
             return;
         }
 
         var gameDir = _paths.ResolveGameDirectory(version.Id, version.VersionIsolation);
-        if (choice.IsRealProfile)
+        var config = _modProfiles.Load(gameDir);
+        var profile = config.Profiles.FirstOrDefault(p => string.Equals(p.Id, choice.Id, StringComparison.OrdinalIgnoreCase));
+        if (profile is null)
         {
-            var config = _modProfiles.Load(gameDir);
-            var profile = config.Profiles.FirstOrDefault(p => string.Equals(p.Id, choice.Id, StringComparison.OrdinalIgnoreCase));
-            if (profile is null)
-            {
-                UpdateEnvironmentInfo();
-                return;
-            }
+            UpdateEnvironmentInfo();
+            return;
+        }
 
-            var compat = _modProfiles.CheckCompatibility(profile, version);
-            if (!compat.IsCompatible)
+        var compat = _modProfiles.CheckCompatibility(profile, version);
+        if (!compat.IsCompatible)
+        {
+            var confirmed = await _dialogs.ShowConfirmAsync(
+                "Mod 集环境不匹配",
+                compat.WarningMessage ?? "当前 Mod 集与目标版本环境不匹配，仍要切换吗？",
+                "仍要切换",
+                "取消");
+            if (!confirmed)
             {
-                var confirmed = await _dialogs.ShowConfirmAsync(
-                    "Mod 集环境不匹配",
-                    compat.WarningMessage ?? "当前 Mod 集与目标版本环境不匹配，仍要切换吗？",
-                    "仍要切换",
-                    "取消");
-                if (!confirmed)
-                {
-                    return;
-                }
+                return;
             }
         }
 
         try
         {
-            var result = _modProfiles.SwitchProfile(gameDir, choice.Id);
+            var result = _modProfiles.SwitchProfile(gameDir, choice.Id!);
             if (result.ActiveProfileId is not null && !string.IsNullOrWhiteSpace(version.DefaultModProfileId))
             {
                 version.DefaultModProfileId = result.ActiveProfileId;
@@ -882,9 +864,7 @@ public sealed partial class HomeViewModel : ViewModelBase
             }
 
             UpdateEnvironmentInfo();
-            StatusMessage = result.ActiveProfileId is null
-                ? "已切换至自由模式（不限集）。"
-                : $"已切换至 Mod 集「{result.ActiveProfileName}」（启用 {result.EnabledCount}，移入仓库 {result.DisabledCount}）。";
+            StatusMessage = $"已切换至 Mod 集「{result.ActiveProfileName}」（启用 {result.EnabledCount}，移入仓库 {result.DisabledCount}）。";
         }
         catch (Exception ex)
         {
