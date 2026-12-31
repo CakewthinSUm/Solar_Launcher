@@ -376,15 +376,6 @@ public sealed partial class ContentPage : PageBase
             flyout.Items.Add(new MenuFlyoutSeparator());
         }
 
-        if (ViewModel.IsModsSection && ViewModel.HasActiveProfile)
-        {
-            flyout.Items.Add(CreateMenuItem(
-                "切换至自由模式（不限集）",
-                "\uE711",
-                () => ViewModel.SwitchToFreeModeCommand.Execute(null)));
-            flyout.Items.Add(new MenuFlyoutSeparator());
-        }
-
         if (ViewModel.CanToggleEnabled)
         {
             var onlyEnabledToggle = new ToggleMenuFlyoutItem

@@ -13,7 +13,7 @@ public sealed class ModProfileEntry
     public string? DisplayName { get; set; }
 }
 
-/// <summary>扁平化的 Mod 集定义；同一时刻只允许激活一个 Mod 集（或自由模式）。</summary>
+/// <summary>扁平化的 Mod 集定义；存在 Mod 集时同一时刻有且仅有一个处于激活状态。</summary>
 public sealed class ModProfile
 {
     public string Id { get; set; } = "";
@@ -98,7 +98,7 @@ public sealed class ModProfileConfig
 {
     public int SchemaVersion { get; set; } = 1;
 
-    /// <summary>当前激活的 Mod 集 ID；为 null 表示自由模式（不受 Mod 集约束）。</summary>
+    /// <summary>当前激活的 Mod 集 ID；仅在尚未创建任何 Mod 集时为 null。</summary>
     public string? ActiveProfileId { get; set; }
 
     public List<ModProfile> Profiles { get; set; } = [];
