@@ -43,8 +43,15 @@ public sealed class GameFileBuilder(MinecraftPaths paths, GameFileLocator? locat
             return null;
         }
 
-        var target = locator?.FindVersionJar(version.Id)
-                     ?? paths.GetVersionJarPath(version.Id);
+        var jarOwnerId = version.Chain
+            .FirstOrDefault(v => v.Downloads is { Count: > 0 } d
+                                 && d.TryGetValue("client", out var c)
+                                 && !string.IsNullOrEmpty(c.Url))
+            ?.Id
+            ?? version.Id;
+
+        var target = locator?.FindVersionJar(jarOwnerId)
+                     ?? paths.GetVersionJarPath(jarOwnerId);
 
         return new GameFile("client.jar")
         {

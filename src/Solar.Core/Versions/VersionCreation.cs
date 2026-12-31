@@ -503,7 +503,8 @@ public sealed class VersionCreationService(
             ? null
             : new DirectProgress<LoaderInstallProgress>(p => progress.Report(new VersionCreateProgress(
                 stage,
-                p.Total > 0 ? $"{p.Stage} ({p.Current}/{p.Total})" : p.Stage)));
+                p.Total > 0 ? $"{p.Stage} ({p.Current}/{p.Total})" : p.Stage,
+                p.Ratio > 0 ? p.Ratio : p.Total > 0 ? (double)p.Current / p.Total : 0)));
 
     private static IProgress<DownloadProgress>? WrapDownloadProgress(
         IProgress<VersionCreateProgress>? progress,

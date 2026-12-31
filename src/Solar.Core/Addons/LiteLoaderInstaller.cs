@@ -53,7 +53,11 @@ public sealed class LiteLoaderInstaller(
         progress?.Report(new LoaderInstallProgress("正在下载 LiteLoader 库", 0, 1));
         var resolved = await resolver.ResolveAsync(versionId, ct).ConfigureAwait(false);
         var instance = new GameVersion { Id = minecraftVersion, MinecraftVersion = minecraftVersion };
-        await downloader.DownloadAsync(instance, resolved, null, ct).ConfigureAwait(false);
+        await downloader.DownloadAsync(
+            instance,
+            resolved,
+            LoaderInstaller.WrapDownloadProgress(progress, "正在下载 LiteLoader 库"),
+            ct).ConfigureAwait(false);
 
         return versionId;
     }
