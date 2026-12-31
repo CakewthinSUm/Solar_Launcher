@@ -1,28 +1,28 @@
 {
     "schemaVersion":  2,
-    "updatedAt":  "2026-12-29T15:34:23.7476246+00:00",
+    "updatedAt":  "2026-12-31T09:41:14.5915816+00:00",
     "channels":  {
                      "stable":  null,
                      "prerelease":  {
-                                        "version":  "0.3.4-beta",
-                                        "tag":  "v0.3.4-beta",
-                                        "title":  "v0.3.4-beta",
+                                        "version":  "0.4.0-beta",
+                                        "tag":  "v0.4.0-beta",
+                                        "title":  "v0.4.0-beta",
                                         "prerelease":  true,
-                                        "publishedAt":  "2026-12-29T15:34:23.5947612+00:00",
-                                        "notes":  "## 更新内容\n\n- **内置本地 MCP 服务**：新增纯 .NET 8 本地 Streamable HTTP MCP 服务端（`http://127.0.0.1:\u003cport\u003e/mcp`，默认关闭），支持外部 AI Agent 在本地安全地进行 Minecraft 崩溃诊断与实例管理；内置 `Host`/`Origin` 校验、DPAPI 加密持久化随机 Bearer Token 以及 `只读诊断 / 调试与调优 / 完全控制` 三档权限控制（#69）\n- **丰富的 MCP 工具、资源与排障剧本**：覆盖启动与实时/离线日志分析（`dry_run_launch`、`launch_game`、`get_game_logs`、`analyze_crash` 等）、Mod/资源包/整合包搜索安装更新与批量开关、游戏版本与加载器管理、带自动备份与回滚的配置文件沙箱读写，以及 `solar://` 资源与崩溃排障/二分排查/实例优化 Prompt（#69）\n- **设置页 MCP 服务管理与审计**：在「设置」页新增「MCP 服务」分组卡片，支持一键开关服务、查看/复制地址与随机 Bearer Token（含显示隐藏与重置）、配置端口与权限级别、一键复制客户端配置 JSON，以及查看「最近 MCP 调用记录」审计列表（#69）\n\n## 下载\n\n- **x64**：`SolarLauncher-0.3.4-beta-win-x64-singlefile.exe`\n- **ARM64**：`SolarLauncher-0.3.4-beta-win-arm64-singlefile.exe`\n- **静态更新清单**：`latest.json`\n- **SHA-256 校验**：`SHA256SUMS.txt`\n\n单文件、自包含，下载后直接运行（可自由重命名）。",
-                                        "releaseUrl":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.3.4-beta",
+                                        "publishedAt":  "2026-12-31T09:41:14.5565491+00:00",
+                                        "notes":  "## 更新内容\n\n- **Mod 集切换与 `modslibrary/` 仓库**：新增 Mod 集（Mod Profile）快速切换与 `modslibrary/` 共享仓库机制（`.solar/mod-profiles.json`），通过同卷原子 `File.Move` 切换并内置失败事务回滚栈、运行中进程锁校验及跨目录 SHA-1 复用；支持 MC 版本/加载器软校验、版本级默认 Mod 集与 `KeybindVaultService`（`.solar/keybind-vault.json`）键位自动恢复；主页工作台与版本设置页均接入快捷切换入口（#74）\n- **内容管理页重构与图标修复**：Mods / 资源包 / 光影 / 存档统一升级为 Apple Music 风格紧凑双栏布局与无边框对齐表格，支持表头排序、右上角漏斗筛选与可持久化显示列；补齐本地清单 `MinecraftVersion` 解析，并修复资源包与部分 Mod 图标偶发空白问题（#74）\n- **主页工作台布局重构**：将当前版本信息、原生 `DropDownButton` 版本切换（内置 `AutoSuggestBox` 搜索）、收藏与「启动游戏」主按钮整合进主卡片，移除右下角悬浮按钮遮挡；`LaunchDock` 改为内联启动进度与崩溃排错抽屉；主卡片底部接入原生 WinUI 3 `CommandBar` 一键直达当前版本的 Mods、存档、资源包与光影管理页；收敛 Java、内存与游戏目录为单行状态胶囊并新增扁平化加载器徽标控件 `VersionAvatar`（#73）\n- **Mod 中文名称翻译与搜索**：内置 500+ 常见 Mod 中文译名表，支持 Mod 中文名称展示、中文关键词搜索以及 MC 百科直达链接（#72）\n- **Mod 多版本处理、备份回滚与崩溃诊断**：完善 Mod 身份匹配与加载器兼容性检查，支持原地 `.bak` 备份与回滚；增强 `CrashAnalyzer` 崩溃诊断规则与界面提示体验（#71）\n\n## 下载\n\n- **x64**：`SolarLauncher-0.4.0-beta-win-x64-singlefile.exe`\n- **ARM64**：`SolarLauncher-0.4.0-beta-win-arm64-singlefile.exe`\n- **静态更新清单**：`latest.json`\n- **SHA-256 校验**：`SHA256SUMS.txt`\n\n单文件、自包含，下载后直接运行（可自由重命名）。",
+                                        "releaseUrl":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/tag/v0.4.0-beta",
                                         "assets":  {
                                                        "win-x64-singlefile":  {
-                                                                                  "name":  "SolarLauncher-0.3.4-beta-win-x64-singlefile.exe",
-                                                                                  "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.4-beta/SolarLauncher-0.3.4-beta-win-x64-singlefile.exe",
-                                                                                  "sha256":  "c3014006b42b3bfb0c09f1562bef42eb2b0a6d8cbc0aace6d94262dee5737f82",
-                                                                                  "size":  69312762
+                                                                                  "name":  "SolarLauncher-0.4.0-beta-win-x64-singlefile.exe",
+                                                                                  "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.4.0-beta/SolarLauncher-0.4.0-beta-win-x64-singlefile.exe",
+                                                                                  "sha256":  "9a0e5de8b4d746a6ac7a4675da54dfd6624ee02d1addb306c506a855d3259550",
+                                                                                  "size":  69452022
                                                                               },
                                                        "win-arm64-singlefile":  {
-                                                                                    "name":  "SolarLauncher-0.3.4-beta-win-arm64-singlefile.exe",
-                                                                                    "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.3.4-beta/SolarLauncher-0.3.4-beta-win-arm64-singlefile.exe",
-                                                                                    "sha256":  "6f3543618a3624b491bfe5abbfcdcae986bf8fd0686cff090a7f48e0b0585636",
-                                                                                    "size":  67054949
+                                                                                    "name":  "SolarLauncher-0.4.0-beta-win-arm64-singlefile.exe",
+                                                                                    "url":  "https://github.com/CakewthinSUm/Solar_Launcher/releases/download/v0.4.0-beta/SolarLauncher-0.4.0-beta-win-arm64-singlefile.exe",
+                                                                                    "sha256":  "73128fbd1a109b49458b8858a38754f3bb534c8d08d7ee64882b3bedd3452114",
+                                                                                    "size":  67194173
                                                                                 }
                                                    }
                                     }
