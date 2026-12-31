@@ -107,6 +107,9 @@ public sealed class LauncherSettings
     /// <summary>内置 MCP 服务的 Bearer Token（落盘时经 DPAPI 加密，内存中为明文）。</summary>
     public string? McpAuthToken { get; set; }
 
+    /// <summary>内容管理页（Mods / 资源包 / 光影 / 存档）各分区表格的可见列偏好。</summary>
+    public Dictionary<string, List<string>>? ContentTableVisibleColumns { get; set; }
+
 }
 
 /// <summary>内置 MCP 服务允许外部 Agent 执行的操作权限级别。</summary>

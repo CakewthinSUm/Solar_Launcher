@@ -50,7 +50,8 @@ public sealed class ModInstaller(
     MinecraftPaths paths,
     IModFileDownloader downloader,
     ILogger<ModInstaller> logger,
-    IContentMetadataReader? metadataReader = null) : IModInstaller
+    IContentMetadataReader? metadataReader = null,
+    IModProfileService? modProfiles = null) : IModInstaller
 {
     /// <summary>版本为空时用共享游戏目录；否则用版本实际使用的目录。</summary>
     private string ResolveRoot(GameVersion? instance) =>
@@ -145,8 +146,14 @@ public sealed class ModInstaller(
         IProgress<DownloadProgress>? progress = null,
         CancellationToken ct = default)
     {
+        var gameDirectory = ResolveRoot(instance);
         var directory = GetContentDirectory(instance, type, world);
+        var libraryDir = ContentFolders.GetModsLibraryDirectory(gameDirectory);
         Directory.CreateDirectory(directory);
+
+        var protectedFiles = type == ModProjectType.Mod
+            ? modProfiles?.GetProtectedFileNames(gameDirectory)
+            : null;
 
         var pending = plan.Pending.ToList();
         var installed = 0;
@@ -161,6 +168,9 @@ public sealed class ModInstaller(
             var version = item.Version!;
             var target = ResolveSafeFilePath(directory, version.File.FileName);
             var disabledTarget = target + ContentPack.DisabledSuffix;
+            var libraryCandidate = type == ModProjectType.Mod
+                ? TryResolveSafeFilePath(libraryDir, version.File.FileName)
+                : null;
 
             if ((File.Exists(target) || File.Exists(disabledTarget)) && !overwrite)
             {
@@ -174,22 +184,53 @@ public sealed class ModInstaller(
                 continue;
             }
 
-            progress?.Report(new DownloadProgress(installed + skipped, pending.Count, 0, 0)
+            // 零重复下载：若 modslibrary/ 中已有同名且 SHA-1 一致的文件，直接移回 mods/ 启用
+            var reusedFromLibrary = false;
+            if (libraryCandidate is not null && File.Exists(libraryCandidate) && MatchesExpectedSha1(libraryCandidate, version.File.Sha1))
             {
-                CurrentFile = version.File.FileName,
-            });
+                if (File.Exists(target))
+                {
+                    File.Delete(target);
+                }
 
-            await downloader.DownloadAsync(version.File, target, ct).ConfigureAwait(false);
+                File.Move(libraryCandidate, target);
+                reusedFromLibrary = true;
+                logger.LogInformation("已从 modslibrary 复用现有文件: {File}", version.File.FileName);
+            }
+            else
+            {
+                progress?.Report(new DownloadProgress(installed + skipped, pending.Count, 0, 0)
+                {
+                    CurrentFile = version.File.FileName,
+                });
+
+                await downloader.DownloadAsync(version.File, target, ct).ConfigureAwait(false);
+            }
+
             TryDeleteDisabledSibling(disabledTarget);
 
+            string? installedModId = null;
             if (type == ModProjectType.Mod && metadataReader is not null)
             {
-                ArchiveObsoleteModVersions(directory, target);
+                installedModId = ArchiveObsoleteModVersions(directory, target, gameDirectory, protectedFiles);
+            }
+
+            if (type == ModProjectType.Mod)
+            {
+                modProfiles?.SyncActiveProfileEntry(
+                    gameDirectory,
+                    version.File.FileName,
+                    installedModId,
+                    item.Project.Title,
+                    enabled: true);
             }
 
             installed++;
             files.Add(version.File.FileName);
-            logger.LogInformation("已安装 {Type} {Name} → {Path}", type.DisplayName(), item.Project.Title, target);
+            if (!reusedFromLibrary)
+            {
+                logger.LogInformation("已安装 {Type} {Name} → {Path}", type.DisplayName(), item.Project.Title, target);
+            }
         }
 
         progress?.Report(new DownloadProgress(installed + skipped, pending.Count, 0, 0));
@@ -243,11 +284,34 @@ public sealed class ModInstaller(
         }
     }
 
-    private void ArchiveObsoleteModVersions(string directory, string newTargetPath)
+    private bool MatchesExpectedSha1(string filePath, string? expectedSha1)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSha1))
+        {
+            return true;
+        }
+
+        if (metadataReader is null)
+        {
+            return false;
+        }
+
+        var info = new FileInfo(filePath);
+        var pack = new ContentPack(info.Name, filePath, IsDirectory: false, info.Length, info.LastWriteTimeUtc, IsInLibrary: true);
+        var sha1 = metadataReader.ComputeSha1(pack);
+        return !string.IsNullOrWhiteSpace(sha1)
+               && string.Equals(sha1, expectedSha1.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string? ArchiveObsoleteModVersions(
+        string directory,
+        string newTargetPath,
+        string gameDirectory,
+        IReadOnlySet<string>? protectedFiles)
     {
         if (metadataReader is null || !File.Exists(newTargetPath))
         {
-            return;
+            return null;
         }
 
         try
@@ -258,10 +322,25 @@ public sealed class ModInstaller(
             var siblings = ModIdentityMatcher.FindSameModFilesInDirectory(
                 directory, metadataReader, metadata.ModId, newTargetPath);
 
+            var libraryDir = ContentFolders.GetModsLibraryDirectory(gameDirectory);
             foreach (var sibling in siblings)
             {
                 try
                 {
+                    var baseName = ModProfileService.NormalizeBaseFileName(sibling.Name);
+                    if (protectedFiles is not null && protectedFiles.Contains(baseName))
+                    {
+                        Directory.CreateDirectory(libraryDir);
+                        var libraryPath = Path.Combine(libraryDir, baseName);
+                        if (!File.Exists(libraryPath))
+                        {
+                            File.Move(sibling.FullPath, libraryPath);
+                            logger.LogInformation("已保护其他 Mod 集引用的文件，移入仓库: {Old} → modslibrary/{Name}", sibling.Name, baseName);
+                        }
+
+                        continue;
+                    }
+
                     if (ContentBackupHelper.ArchiveToBackup(directory, sibling.FullPath) is { } backupPath)
                     {
                         logger.LogInformation("已静默备份旧版 Mod: {Old} → {Backup}", sibling.Name, Path.GetFileName(backupPath));
@@ -272,10 +351,13 @@ public sealed class ModInstaller(
                     logger.LogWarning(ex, "静默备份旧版 Mod 失败: {Path}", sibling.FullPath);
                 }
             }
+
+            return metadata.ModId;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             logger.LogWarning(ex, "扫描旧版 Mod 失败: {Path}", newTargetPath);
+            return null;
         }
     }
 }

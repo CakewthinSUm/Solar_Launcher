@@ -143,6 +143,21 @@ public sealed partial class HomePage : PageBase
         (App.MainWindow as MainWindow)?.NavigateToManage();
     }
 
+    private void ModProfileFlyout_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is ModProfileChoiceItem choice)
+        {
+            ModProfileSwitcherFlyout.Hide();
+            ViewModel.SwitchHomeModProfileCommand.Execute(choice);
+        }
+    }
+
+    private void ManageModProfilesFromHome_Click(object sender, RoutedEventArgs e)
+    {
+        ModProfileSwitcherFlyout.Hide();
+        (App.MainWindow as MainWindow)?.NavigateToContent("mods");
+    }
+
     private void RecentFilterBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         if (_syncingFilterBar || sender.SelectedItem?.Tag is not string tag)

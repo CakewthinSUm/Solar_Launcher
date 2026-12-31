@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Solar.Core.Accounts;
+using Solar.Core.Content;
 using Solar.Core.Download;
 using Solar.Core.Java;
 using Solar.Core.Loaders;
@@ -114,7 +115,9 @@ public sealed class GameLaunchService(
     ILoaderInstaller loaderInstaller,
     IVersionRepository versionRepository,
     ILogger<GameLaunchService> logger,
-    IJavaDownloadService? javaDownloader = null) : IGameLaunchService
+    IJavaDownloadService? javaDownloader = null,
+    IModProfileService? modProfiles = null,
+    IKeybindVaultService? keybindVault = null) : IGameLaunchService
 {
     /// <summary>
     /// 等窗口的上限。大型整合包初始化几十秒很常见，给足余量；
@@ -158,6 +161,19 @@ public sealed class GameLaunchService(
         var (version, java) = await PrepareCoreAsync(instance, downloadProgress, stageProgress, ct)
             .ConfigureAwait(false);
 
+        var gameDirectory = paths.ResolveGameDirectory(instance.Id, instance.VersionIsolation);
+        if (modProfiles is not null && !string.IsNullOrWhiteSpace(instance.DefaultModProfileId))
+        {
+            var profileConfig = modProfiles.Load(gameDirectory);
+            var exists = profileConfig.Profiles.Any(p =>
+                string.Equals(p.Id, instance.DefaultModProfileId, StringComparison.OrdinalIgnoreCase));
+            if (exists && !string.Equals(profileConfig.ActiveProfileId, instance.DefaultModProfileId, StringComparison.OrdinalIgnoreCase))
+            {
+                stageProgress?.Report(new LaunchStageChanged(LaunchStage.Starting, "正在切换 Mod 集…"));
+                modProfiles.SwitchProfile(gameDirectory, instance.DefaultModProfileId);
+            }
+        }
+
         stageProgress?.Report(new LaunchStageChanged(LaunchStage.Starting, "正在启动游戏…"));
 
         var logConfig = GetLogConfigPath(version);
@@ -166,8 +182,16 @@ public sealed class GameLaunchService(
 
         // 首次启动预处理 options.txt（语言 + 无障碍引导），规则与 PCL 一致
         EnsureFirstRunOptions(instance, context.GameDirectory, settings.Current.GameLanguage);
+        keybindVault?.SyncBeforeLaunch(context.GameDirectory);
 
         var session = processManager.StartSession(context);
+        if (keybindVault is not null)
+        {
+            var capturedDir = context.GameDirectory;
+            _ = session.FinalizedTask.ContinueWith(
+                _ => keybindVault.CaptureFromOptions(capturedDir),
+                TaskScheduler.Default);
+        }
 
         if (!effectiveOptions.WaitForWindow)
         {

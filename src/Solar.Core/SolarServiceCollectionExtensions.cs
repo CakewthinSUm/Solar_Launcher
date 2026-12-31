@@ -33,6 +33,8 @@ public static class SolarServiceCollectionExtensions
         services.AddSingleton<IMinecraftFolderService, MinecraftFolderService>();
         services.AddSingleton<IVersionRepository, VersionRepository>();
         services.AddSingleton<IContentManager, ContentManager>();
+        services.AddSingleton<IKeybindVaultService, KeybindVaultService>();
+        services.AddSingleton<IModProfileService, ModProfileService>();
         services.AddSingleton<IContentMetadataReader, ContentMetadataReader>();
         services.AddSingleton<IContentOnlineLookupService, ContentOnlineLookupService>();
         services.AddSingleton<IContentUpdateService, ContentUpdateService>();

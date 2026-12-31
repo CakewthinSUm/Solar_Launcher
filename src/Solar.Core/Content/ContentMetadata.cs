@@ -26,6 +26,9 @@ public sealed partial record ContentMetadata
     /// <summary>本地识别到的加载器名（Fabric / Quilt / NeoForge / Forge / LiteLoader）。</summary>
     public string? Loader { get; init; }
 
+    /// <summary>本地清单声明的适用 Minecraft 版本（经规范化，如 <c>1.21.5</c>、<c>1.20.1+</c>、<c>1.21.4–1.21.5</c>）。</summary>
+    public string? MinecraftVersion { get; init; }
+
     public string? License { get; init; }
 
     public string? HomepageUrl { get; init; }
@@ -166,6 +169,293 @@ public sealed partial record ContentMetadata
             ? uri.ToString()
             : null;
     }
+
+    /// <summary>
+    /// 规范化清单中声明的 Minecraft 版本范围（SemVer / Maven 语法），返回适合表格展示的紧凑文案。
+    /// 例如：<c>&gt;=1.21.5- &lt;=1.21.5</c> → <c>1.21.5</c>、<c>~1.21.5</c> → <c>1.21.5+</c>、<c>[1.20.1,1.21)</c> → <c>1.20.1+</c>。
+    /// </summary>
+    public static string? NormalizeMcVersionSpec(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var text = raw.Trim();
+        if (text is "*" or ">=0" or ">=0.0" or ">=0.0.0")
+        {
+            return null;
+        }
+
+        // 处理逗号分隔的精确版本列表（例如 Fabric JSON 数组展开后的 "1.21, 1.21.1"）
+        if (!text.StartsWith('[') && !text.StartsWith('(') && text.Contains(','))
+        {
+            var items = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(NormalizeMcVersionSpec)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (items.Count == 0)
+            {
+                return null;
+            }
+
+            if (items.Count == 1)
+            {
+                return items[0];
+            }
+
+            var plainVersions = items.Where(i => ExactMcVersionRegex().IsMatch(i!)).Select(i => i!).ToList();
+            return plainVersions.Count == items.Count
+                ? FormatMcVersions(plainVersions)
+                : string.Join(", ", items.Take(2));
+        }
+
+        // Maven 区间语法：[1.21.4,1.21.5]、[1.20.1,1.21)、[1.20.1,)
+        var maven = MavenRangeRegex().Match(text);
+        if (maven.Success)
+        {
+            var lowInc = maven.Groups["lowB"].Value == "[";
+            var highInc = maven.Groups["highB"].Value == "]";
+            var low = CleanMcToken(maven.Groups["low"].Value);
+            var high = CleanMcToken(maven.Groups["high"].Value);
+
+            if (low is null && high is null)
+            {
+                return null;
+            }
+
+            if (low is not null && high is null)
+            {
+                return $"{low}+";
+            }
+
+            if (low is null && high is not null)
+            {
+                return $"≤{high}";
+            }
+
+            if (string.Equals(low, high, StringComparison.OrdinalIgnoreCase))
+            {
+                return low;
+            }
+
+            if (lowInc && highInc)
+            {
+                return $"{low}–{high}";
+            }
+
+            if (lowInc && !highInc)
+            {
+                return $"{low}+";
+            }
+
+            return $"{low}–{high}";
+        }
+
+        // SemVer 上下界：>=1.21.5- <=1.21.5 或 >=1.21.4 <1.21.6
+        var geMatch = LowerBoundRegex().Match(text);
+        var leMatch = UpperBoundRegex().Match(text);
+        if (geMatch.Success && leMatch.Success)
+        {
+            var low = CleanMcToken(geMatch.Groups["ver"].Value);
+            var high = CleanMcToken(leMatch.Groups["ver"].Value);
+            var highOp = leMatch.Groups["op"].Value;
+
+            if (low is not null && high is not null)
+            {
+                if (string.Equals(low, high, StringComparison.OrdinalIgnoreCase))
+                {
+                    return low;
+                }
+
+                return highOp == "<=" ? $"{low}–{high}" : $"{low}+";
+            }
+        }
+
+        if (geMatch.Success && !leMatch.Success)
+        {
+            var low = CleanMcToken(geMatch.Groups["ver"].Value);
+            return low is null ? null : $"{low}+";
+        }
+
+        if (leMatch.Success && !geMatch.Success)
+        {
+            var high = CleanMcToken(leMatch.Groups["ver"].Value);
+            return high is null ? null : $"≤{high}";
+        }
+
+        // ~1.21.5 / ^1.21.5
+        if (text.StartsWith('~') || text.StartsWith('^'))
+        {
+            var cleaned = CleanMcToken(text[1..]);
+            return cleaned is null ? null : $"{cleaned}+";
+        }
+
+        // =1.21.5
+        if (text.StartsWith('='))
+        {
+            return CleanMcToken(text[1..]);
+        }
+
+        // 1.21.x
+        var wild = WildcardMcRegex().Match(text);
+        if (wild.Success)
+        {
+            return wild.Groups["ver"].Value.ToLowerInvariant();
+        }
+
+        // 单个精确版本 1.21.11
+        var exact = CleanMcToken(text);
+        return exact ?? (text.Length <= 16 ? text : null);
+    }
+
+    /// <summary>将在线匹配到的 <c>GameVersions</c> 列表格式化为简洁的区间或单版本文本。</summary>
+    public static string FormatMcVersions(IReadOnlyList<string>? versions)
+    {
+        if (versions is null || versions.Count == 0)
+        {
+            return "";
+        }
+
+        var cleaned = versions
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Select(v => v.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (cleaned.Count == 0)
+        {
+            return "";
+        }
+
+        var releases = cleaned.Where(v => ReleaseMcVersionRegex().IsMatch(v)).ToList();
+        var pool = releases.Count > 0 ? releases : cleaned;
+        pool.Sort(CompareMcVersionStrings);
+
+        return pool.Count == 1 ? pool[0] : $"{pool[0]}–{pool[^1]}";
+    }
+
+    /// <summary>从文件名或模组版本号中尽力提取 Minecraft 版本（避免把 <c>v1.12.0</c> 之类模组版本误认作 MC 版本）。</summary>
+    public static string? TryExtractMcVersionFromText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var match = McVersionInTextRegex().Match(text);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    /// <summary>从规范化文本或原始字符串中提取全部 <c>1.x</c> / <c>1.x.y</c> 版本号用于筛选下拉列表。</summary>
+    public static IReadOnlyList<string> ExtractMcVersionTokens(string? spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec))
+        {
+            return [];
+        }
+
+        var matches = McVersionTokenRegex().Matches(spec);
+        var list = new List<string>(matches.Count);
+        foreach (Match match in matches)
+        {
+            var token = match.Groups[1].Value;
+            if (!list.Contains(token, StringComparer.OrdinalIgnoreCase))
+            {
+                list.Add(token);
+            }
+        }
+
+        return list;
+    }
+
+    public static int CompareMcVersionStrings(string? a, string? b)
+    {
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        if (string.IsNullOrWhiteSpace(a))
+        {
+            return 1;
+        }
+
+        if (string.IsNullOrWhiteSpace(b))
+        {
+            return -1;
+        }
+
+        var pa = ParseMcVersionParts(a);
+        var pb = ParseMcVersionParts(b);
+        var len = Math.Max(pa.Length, pb.Length);
+        for (var i = 0; i < len; i++)
+        {
+            var va = i < pa.Length ? pa[i] : 0;
+            var vb = i < pb.Length ? pb[i] : 0;
+            if (va != vb)
+            {
+                return va.CompareTo(vb);
+            }
+        }
+
+        return StringComparer.OrdinalIgnoreCase.Compare(a, b);
+    }
+
+    private static int[] ParseMcVersionParts(string version)
+    {
+        var token = McVersionTokenRegex().Match(version);
+        var raw = token.Success ? token.Groups[1].Value : version;
+        var segments = raw.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        var nums = new int[segments.Length];
+        for (var i = 0; i < segments.Length; i++)
+        {
+            int.TryParse(segments[i], out nums[i]);
+        }
+
+        return nums;
+    }
+
+    private static string? CleanMcToken(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim().TrimEnd('-');
+        if (trimmed.Length == 0 || trimmed == "*")
+        {
+            return null;
+        }
+
+        var m = McVersionTokenRegex().Match(trimmed);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    [GeneratedRegex(@"^(?<lowB>[\[\(])\s*(?<low>[^,\s\)\]]*)\s*,\s*(?<high>[^,\s\)\]]*)\s*(?<highB>[\]\)])$")]
+    private static partial Regex MavenRangeRegex();
+
+    [GeneratedRegex(@">=\s*(?<ver>\d+\.\d+(?:\.\d+)?-?)")]
+    private static partial Regex LowerBoundRegex();
+
+    [GeneratedRegex(@"(?<op><=|<)\s*(?<ver>\d+\.\d+(?:\.\d+)?-?)")]
+    private static partial Regex UpperBoundRegex();
+
+    [GeneratedRegex(@"^(?<ver>1\.\d+\.[xX])$")]
+    private static partial Regex WildcardMcRegex();
+
+    [GeneratedRegex(@"^1\.\d+(?:\.\d+)?$")]
+    private static partial Regex ExactMcVersionRegex();
+
+    [GeneratedRegex(@"^1\.\d+(?:\.\d+)?$")]
+    private static partial Regex ReleaseMcVersionRegex();
+
+    [GeneratedRegex(@"(1\.\d+(?:\.\d+)?)")]
+    private static partial Regex McVersionTokenRegex();
+
+    [GeneratedRegex(@"(?:^|[-_+.\s\[\(])(?:mc)?(1\.(?:7\.10|8\.9|12\.2|1[6-9](?:\.\d{1,2})?|2\d(?:\.\d{1,2})?))(?=$|[-_+.\s\]\)]|(?:fabric|forge|neoforge|quilt))", RegexOptions.IgnoreCase)]
+    private static partial Regex McVersionInTextRegex();
 
     [GeneratedRegex(@"§(?:x(?:§[0-9a-fA-F]){6}|[0-9a-fA-Fk-oK-OrR])")]
     private static partial Regex FormattingCodeRegex();

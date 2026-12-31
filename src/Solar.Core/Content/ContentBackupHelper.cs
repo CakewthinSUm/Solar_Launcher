@@ -125,34 +125,51 @@ public static partial class ContentBackupHelper
             return [];
         }
 
-        var directory = Path.Combine(gameDirectory, ContentFolders.GetFolderName(kind));
-        if (!Directory.Exists(directory))
+        var result = new List<ContentPack>();
+        var directories = new List<string> { Path.Combine(gameDirectory, ContentFolders.GetFolderName(kind)) };
+        if (kind == ContentKind.Mods)
         {
-            return [];
+            var libraryDir = ContentFolders.GetModsLibraryDirectory(gameDirectory);
+            if (Directory.Exists(libraryDir))
+            {
+                directories.Add(libraryDir);
+            }
         }
 
-        var result = new List<ContentPack>();
-        foreach (var path in Directory.EnumerateFiles(directory))
+        foreach (var directory in directories)
         {
-            if (!IsBackupFile(kind, path))
+            if (!Directory.Exists(directory))
             {
                 continue;
             }
 
-            var name = Path.GetFileName(path);
-            long size = 0;
-            var modified = DateTimeOffset.MinValue;
-            try
+            foreach (var path in Directory.EnumerateFiles(directory))
             {
-                var info = new FileInfo(path);
-                size = info.Exists ? info.Length : 0;
-                modified = info.Exists ? info.LastWriteTimeUtc : DateTimeOffset.MinValue;
-            }
-            catch (IOException)
-            {
-            }
+                if (!IsBackupFile(kind, path))
+                {
+                    continue;
+                }
 
-            result.Add(new ContentPack(name, path, IsDirectory: false, size, modified));
+                var name = Path.GetFileName(path);
+                long size = 0;
+                var modified = DateTimeOffset.MinValue;
+                try
+                {
+                    var info = new FileInfo(path);
+                    size = info.Exists ? info.Length : 0;
+                    modified = info.Exists ? info.LastWriteTimeUtc : DateTimeOffset.MinValue;
+                }
+                catch (IOException)
+                {
+                }
+
+                var inLibrary = kind == ContentKind.Mods
+                                && string.Equals(
+                                    Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar),
+                                    Path.GetFullPath(ContentFolders.GetModsLibraryDirectory(gameDirectory)).TrimEnd(Path.DirectorySeparatorChar),
+                                    StringComparison.OrdinalIgnoreCase);
+                result.Add(new ContentPack(name, path, IsDirectory: false, size, modified, IsInLibrary: inLibrary));
+            }
         }
 
         return result
@@ -173,16 +190,23 @@ public static partial class ContentBackupHelper
         }
 
         var contentDir = Path.Combine(gameDirectory, ContentFolders.GetFolderName(kind));
-        var root = Path.GetFullPath(contentDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var libraryDir = ContentFolders.GetModsLibraryDirectory(gameDirectory);
+        var currentDir = kind == ContentKind.Mods && currentPack.IsInLibrary ? libraryDir : contentDir;
+
+        var contentRoot = Path.GetFullPath(contentDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var libraryRoot = Path.GetFullPath(libraryDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var targetRoot = Path.GetFullPath(currentDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var currentPath = Path.GetFullPath(currentPack.FullPath);
         var backupPath = Path.GetFullPath(backupPack.FullPath);
 
-        if (!currentPath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        if (!currentPath.StartsWith(contentRoot, StringComparison.OrdinalIgnoreCase)
+            && !(kind == ContentKind.Mods && currentPath.StartsWith(libraryRoot, StringComparison.OrdinalIgnoreCase)))
         {
             throw new InvalidOperationException($"{currentPack.FullPath} 不在 {contentDir} 内，已拒绝还原。");
         }
 
-        if (!backupPath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        if (!backupPath.StartsWith(contentRoot, StringComparison.OrdinalIgnoreCase)
+            && !(kind == ContentKind.Mods && backupPath.StartsWith(libraryRoot, StringComparison.OrdinalIgnoreCase)))
         {
             throw new InvalidOperationException($"{backupPack.FullPath} 不在 {contentDir} 内，已拒绝还原。");
         }
@@ -198,14 +222,14 @@ public static partial class ContentBackupHelper
         }
 
         var originalBackupName = GetOriginalFileNameFromBackup(backupPack.Name);
-        var restoredName = originalBackupName + (currentPack.IsDisabled ? ContentPack.DisabledSuffix : "");
-        var restoredPath = Path.GetFullPath(Path.Combine(contentDir, restoredName));
-        if (!restoredPath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        var restoredName = originalBackupName + (!currentPack.IsInLibrary && currentPack.IsDisabled ? ContentPack.DisabledSuffix : "");
+        var restoredPath = Path.GetFullPath(Path.Combine(currentDir, restoredName));
+        if (!restoredPath.StartsWith(targetRoot, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException($"还原目标路径超出内容目录：{restoredName}");
         }
 
-        var tempCurrent = Path.Combine(contentDir, $".{currentPack.Name}.{Guid.NewGuid():N}.swapping");
+        var tempCurrent = Path.Combine(currentDir, $".{currentPack.Name}.{Guid.NewGuid():N}.swapping");
         string? tempConflict = null;
         var movedCurrent = false;
         var movedConflict = false;
@@ -270,7 +294,8 @@ public static partial class ContentBackupHelper
             restoredPath,
             IsDirectory: false,
             info.Exists ? info.Length : 0,
-            info.Exists ? info.LastWriteTimeUtc : DateTimeOffset.UtcNow);
+            info.Exists ? info.LastWriteTimeUtc : DateTimeOffset.UtcNow,
+            IsInLibrary: currentPack.IsInLibrary);
 
         return (restoredPack, archivedCurrentPath);
     }

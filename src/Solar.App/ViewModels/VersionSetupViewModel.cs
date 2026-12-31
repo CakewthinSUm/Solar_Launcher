@@ -31,6 +31,7 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
     private readonly ISettingsService _settings;
     private readonly IMemoryAllocationService _memory;
     private readonly IDialogService _dialogs;
+    private readonly IModProfileService _modProfiles;
     private readonly ILogger<VersionSetupViewModel> _logger;
 
     /// <summary>保存与载入串行执行，避免改名和写设置互相穿插。</summary>
@@ -39,6 +40,7 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
     /// <summary>载入或改名后同步界面时不要再触发一次自动保存。</summary>
     private bool _suppressAutoSave;
     private bool _syncingJavaChoice;
+    private bool _syncingModProfileChoice;
     private JavaRequirement? _currentRequirement;
     private IReadOnlyList<JavaRuntime> _detectedRuntimes = [];
 
@@ -99,6 +101,9 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
     private JavaChoiceItem? _selectedJavaChoice;
 
     [ObservableProperty]
+    private ModProfileChoiceItem? _selectedDefaultModProfile;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasJavaCompatibilityWarning))]
     private string _javaCompatibilityWarning = "";
 
@@ -155,6 +160,7 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         ISettingsService settings,
         IMemoryAllocationService memory,
         IDialogService dialogs,
+        IModProfileService modProfiles,
         ILogger<VersionSetupViewModel> logger)
     {
         _repository = repository;
@@ -165,12 +171,15 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         _settings = settings;
         _memory = memory;
         _dialogs = dialogs;
+        _modProfiles = modProfiles;
         _logger = logger;
 
         RebuildJavaChoices();
     }
 
     public ObservableCollection<JavaChoiceItem> JavaChoices { get; } = [];
+
+    public ObservableCollection<ModProfileChoiceItem> DefaultModProfileChoices { get; } = [];
 
     public bool HasJavaCompatibilityWarning => !string.IsNullOrWhiteSpace(JavaCompatibilityWarning);
 
@@ -206,7 +215,25 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         : "与其它未开启隔离的版本共用同一份存档、模组与配置，多个带 Mod 的版本可能互相冲突。";
 
     /// <summary>开关这类一次性改动立刻写盘，不必等防抖。</summary>
-    partial void OnVersionIsolationChanged(bool value) => ScheduleAutoSave(immediate: true);
+    partial void OnVersionIsolationChanged(bool value)
+    {
+        if (!_suppressAutoSave && _instance is not null)
+        {
+            RebuildDefaultModProfileChoices(_instance.DefaultModProfileId);
+        }
+
+        ScheduleAutoSave(immediate: true);
+    }
+
+    partial void OnSelectedDefaultModProfileChanged(ModProfileChoiceItem? value)
+    {
+        if (_syncingModProfileChoice || _suppressAutoSave || _instance is null)
+        {
+            return;
+        }
+
+        ScheduleAutoSave(immediate: true);
+    }
 
     partial void OnIsFavoriteChanged(bool value) => ScheduleAutoSave(immediate: true);
 
@@ -339,6 +366,8 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
             IconPath = _instance.IconPath;
             HasPclSettings = PclSettingsMigration.TryRead(_gameDirectories, _instance.Id) is not null;
 
+            RebuildDefaultModProfileChoices(_instance.DefaultModProfileId);
+
             _pendingIconSource = null;
             _iconChanged = false;
 
@@ -398,6 +427,36 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
         catch
         {
             DetectedJavaHint = "";
+        }
+    }
+
+    private void RebuildDefaultModProfileChoices(string? selectedProfileId)
+    {
+        _syncingModProfileChoice = true;
+        try
+        {
+            DefaultModProfileChoices.Clear();
+            DefaultModProfileChoices.Add(ModProfileChoiceItem.DoNotAutoSwitch());
+
+            if (_instance is not null)
+            {
+                var gameDir = _gameDirectories.ResolveGameDirectory(_instance.Id, VersionIsolation);
+                var config = _modProfiles.Load(gameDir);
+                foreach (var profile in config.Profiles
+                             .OrderByDescending(p => p.IsEnvironmentCompatible(_instance))
+                             .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    DefaultModProfileChoices.Add(ModProfileChoiceItem.FromProfile(profile, _instance, config.ActiveProfileId));
+                }
+            }
+
+            SelectedDefaultModProfile = DefaultModProfileChoices.FirstOrDefault(p =>
+                                            string.Equals(p.Id, selectedProfileId, StringComparison.OrdinalIgnoreCase))
+                                        ?? DefaultModProfileChoices[0];
+        }
+        finally
+        {
+            _syncingModProfileChoice = false;
         }
     }
 
@@ -876,6 +935,7 @@ public sealed partial class VersionSetupViewModel : ViewModelBase
             instance.VersionIsolation = VersionIsolation;
             instance.IsFavorite = IsFavorite;
             instance.IsHidden = IsHidden;
+            instance.DefaultModProfileId = SelectedDefaultModProfile?.Id;
             instance.JavaPath = string.IsNullOrWhiteSpace(CustomJavaPath) ? null : CustomJavaPath.Trim();
             instance.MaxMemoryMb = UseCustomMemory ? MemoryAllocator.Clamp(CustomMemoryMb) : null;
             instance.CustomWindowTitle = string.IsNullOrWhiteSpace(CustomWindowTitle) ? null : CustomWindowTitle.Trim();

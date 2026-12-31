@@ -77,6 +77,9 @@ public sealed class VersionSettings
     /// <summary>创建版本时替用户装进 mods 的附加 Mod（Fabric API / OptiFabric / OptiFine-as-mod）。</summary>
     public List<string> CompanionMods { get; set; } = [];
 
+    /// <summary>启动该版本前自动切换到的默认 Mod 集 ID；为空表示不自动切换。</summary>
+    public string? DefaultModProfileId { get; set; }
+
     public DateTimeOffset? LastPlayedAt { get; set; }
 }
 
@@ -230,6 +233,12 @@ public sealed class GameVersion : INotifyPropertyChanged
     }
 
     public List<string> CompanionMods => Settings.CompanionMods;
+
+    public string? DefaultModProfileId
+    {
+        get => Settings.DefaultModProfileId;
+        set => Settings.DefaultModProfileId = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
 
     public DateTimeOffset? LastPlayedAt
     {

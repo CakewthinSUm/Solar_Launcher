@@ -11,6 +11,8 @@ public enum ContentKind
 
 public static class ContentFolders
 {
+    public const string ModsLibraryFolderName = "modslibrary";
+
     /// <summary>该类型内容在游戏目录下的文件夹名。</summary>
     public static string GetFolderName(ContentKind kind) => kind switch
     {
@@ -20,6 +22,10 @@ public static class ContentFolders
         ContentKind.Saves => "saves",
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
+
+    /// <summary>未启用 Mod 仓库目录：<c>&lt;gameDirectory&gt;/modslibrary</c>。</summary>
+    public static string GetModsLibraryDirectory(string gameDirectory) =>
+        Path.Combine(gameDirectory, ModsLibraryFolderName);
 }
 
 /// <summary>
@@ -31,20 +37,23 @@ public sealed record ContentPack(
     string FullPath,
     bool IsDirectory,
     long SizeBytes,
-    DateTimeOffset ModifiedAt)
+    DateTimeOffset ModifiedAt,
+    bool IsInLibrary = false)
 {
     public const string DisabledSuffix = ".disabled";
     public const string BackupSuffix = ".bak";
 
-    /// <summary>文件是否处于禁用状态（文件名以 <c>.disabled</c> 结尾）。</summary>
-    public bool IsDisabled => !IsDirectory && Name.EndsWith(DisabledSuffix, StringComparison.OrdinalIgnoreCase);
+    /// <summary>文件是否处于禁用状态（位于 <c>modslibrary/</c> 或文件名以 <c>.disabled</c> 结尾）。</summary>
+    public bool IsDisabled => IsInLibrary || (!IsDirectory && Name.EndsWith(DisabledSuffix, StringComparison.OrdinalIgnoreCase));
 
     public bool IsEnabled => !IsDisabled;
 
     /// <summary>去掉 <c>.disabled</c> 后缀的展示名称。</summary>
-    public string DisplayName => IsDisabled ? Name[..^DisabledSuffix.Length] : Name;
+    public string DisplayName => !IsDirectory && Name.EndsWith(DisabledSuffix, StringComparison.OrdinalIgnoreCase)
+        ? Name[..^DisabledSuffix.Length]
+        : Name;
 
-    public string StatusText => IsDisabled ? "已禁用" : "";
+    public string StatusText => IsInLibrary ? "库中（未启用）" : IsDisabled ? "已禁用" : "";
 
     /// <summary>文件夹不统计体积（资源包、存档展开后文件数很多，每次列表都遍历代价太大）。</summary>
     public string SizeText => IsDirectory ? "文件夹" : FormatSize(SizeBytes);
