@@ -7,394 +7,313 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:Solar.App.ViewModels"
     HorizontalAlignment="Stretch"
-    VerticalAlignment="Bottom"
     mc:Ignorable="d">
 
     <!--
-        启动按钮与进度卡片共用同一个贴底容器：
-        空闲时只显示按钮；启动时通过 Composition 圆角裁剪与错峰透明度在合成线程展开为通栏卡片。
+        内联启动进度与诊断抽屉：嵌入在主页主版本卡片内部，
+        不再作为右下角悬浮层遮挡下方的版本网格。
     -->
-    <Grid
+    <Border
         x:Name="DockRoot"
-        MaxWidth="1064"
-        Margin="24,0,24,24"
-        SizeChanged="DockRoot_SizeChanged">
+        Background="{ThemeResource LayerFillColorDefaultBrush}"
+        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+        BorderThickness="0,1,0,0"
+        Padding="20,14"
+        SizeChanged="DockRoot_SizeChanged"
+        Visibility="Collapsed">
 
-        <!-- 卡片表面。空闲时 Collapsed，展开后遵循 Windows 11 悬浮层 32 阴影。 -->
-        <Border
-            x:Name="Surface"
-            HorizontalAlignment="Stretch"
-            VerticalAlignment="Bottom"
-            Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}"
-            BorderThickness="1"
-            CornerRadius="{StaticResource OverlayCornerRadius}"
-            Translation="0,0,32"
-            Visibility="Collapsed">
-            <Border.Shadow>
-                <ThemeShadow />
-            </Border.Shadow>
+        <Grid x:Name="CardContent" RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-            <Grid
-                x:Name="CardContent"
-                Padding="20,16"
-                RowSpacing="10"
-                Visibility="Collapsed">
+            <!-- 头部：状态图标 + 阶段标题 + 进度指标 + 收起按钮 -->
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+                <Grid Width="16" Height="16" VerticalAlignment="Center">
+                    <ProgressRing
+                        Width="14"
+                        Height="14"
+                        IsActive="{x:Bind ViewModel.IsLaunchRunning, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.IsLaunchRunning, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                    <FontIcon
+                        FontSize="14"
+                        Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                        Glyph="&#xE73E;"
+                        Visibility="{x:Bind ViewModel.IsLaunchSucceeded, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                    <FontIcon
+                        FontSize="14"
+                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                        Glyph="&#xE783;"
+                        Visibility="{x:Bind ViewModel.IsLaunchFailed, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                    <FontIcon
+                        FontSize="14"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                        Glyph="&#xE711;"
+                        Visibility="{x:Bind ViewModel.IsLaunchCanceled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                </Grid>
 
-                <!-- 头部：版本图标 + 状态徽章与标题 + 取消/收起 -->
+                <StackPanel
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="{x:Bind ViewModel.LaunchHeadline, Mode=OneWay}" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind ViewModel.LaunchingVersionName, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <TextBlock
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind ViewModel.LaunchMetricText, Mode=OneWay}" />
+
+                <Button
+                    Grid.Column="3"
+                    Width="28"
+                    Height="28"
+                    Padding="0"
+                    AutomationProperties.Name="收起启动进度"
+                    Command="{x:Bind ViewModel.DismissLaunchCardCommand, Mode=OneWay}"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    ToolTipService.ToolTip="收起"
+                    Visibility="{x:Bind ViewModel.IsLaunching, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
+                    <FontIcon FontSize="11" Glyph="&#xE711;" />
+                </Button>
+            </Grid>
+
+            <!-- 进度条 -->
+            <ProgressBar
+                Grid.Row="1"
+                VerticalAlignment="Center"
+                IsIndeterminate="{x:Bind ViewModel.IsProgressIndeterminate, Mode=OneWay}"
+                Maximum="1"
+                ShowError="{x:Bind ViewModel.IsLaunchFailed, Mode=OneWay}"
+                ShowPaused="{x:Bind ViewModel.IsLaunchCanceled, Mode=OneWay}"
+                Value="{x:Bind ViewModel.ProgressBarValue, Mode=OneWay}" />
+
+            <!-- 状态消息 + 下载统计同排显示，文件名独占下行 -->
+            <StackPanel Grid.Row="2" Spacing="2">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- 版本图标 -->
-                    <Border
-                        Width="36"
-                        Height="36"
-                        VerticalAlignment="Center"
-                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8">
-                        <Grid>
-                            <FontIcon
-                                FontSize="16"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Glyph="&#xE7FC;"
-                                Visibility="{x:Bind ViewModel.LaunchingVersionHasIcon, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}" />
-                            <Image
-                                Source="{x:Bind ViewModel.LaunchingVersionIconPath, Mode=OneWay, Converter={StaticResource PathToImageSource}}"
-                                Stretch="UniformToFill"
-                                Visibility="{x:Bind ViewModel.LaunchingVersionHasIcon, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                        </Grid>
-                    </Border>
+                    <TextBlock
+                        AutomationProperties.LiveSetting="Polite"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind ViewModel.LaunchStageMessage, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis" />
 
-                    <!-- 标题与版本快照 -->
-                    <StackPanel
+                    <TextBlock
                         Grid.Column="1"
-                        VerticalAlignment="Center"
-                        Spacing="2">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Grid Width="16" Height="16" VerticalAlignment="Center">
-                                <ProgressRing
-                                    Width="14"
-                                    Height="14"
-                                    IsActive="{x:Bind ViewModel.IsLaunchRunning, Mode=OneWay}"
-                                    Visibility="{x:Bind ViewModel.IsLaunchRunning, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                <FontIcon
-                                    FontSize="14"
-                                    Foreground="{ThemeResource SystemFillColorSuccessBrush}"
-                                    Glyph="&#xE73E;"
-                                    Visibility="{x:Bind ViewModel.IsLaunchSucceeded, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                <FontIcon
-                                    FontSize="14"
-                                    Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                                    Glyph="&#xE783;"
-                                    Visibility="{x:Bind ViewModel.IsLaunchFailed, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                <FontIcon
-                                    FontSize="14"
-                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                    Glyph="&#xE711;"
-                                    Visibility="{x:Bind ViewModel.IsLaunchCanceled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                            </Grid>
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind ViewModel.LaunchStats, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.HasLaunchStats, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                </Grid>
 
-                            <TextBlock
-                                VerticalAlignment="Center"
-                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                                Text="{x:Bind ViewModel.LaunchHeadline, Mode=OneWay}" />
-                        </StackPanel>
+                <TextBlock
+                    FontFamily="Consolas"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind ViewModel.LaunchDetail, Mode=OneWay}"
+                    TextTrimming="CharacterEllipsis"
+                    Visibility="{x:Bind ViewModel.LaunchDetail, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
+            </StackPanel>
 
+            <!-- 失败态：摘要 InfoBar + 可折叠日志尾部 + 排错操作栏 -->
+            <StackPanel
+                Grid.Row="3"
+                Spacing="8"
+                Visibility="{x:Bind ViewModel.IsLaunchFailed, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                <InfoBar
+                    IsClosable="False"
+                    IsOpen="{x:Bind ViewModel.HasLaunchError, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.LaunchErrorMessage, Mode=OneWay}"
+                    Severity="Error" />
+
+                <Border
+                    Padding="12,10"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource ControlCornerRadius}"
+                    Visibility="{x:Bind ViewModel.IsErrorDetailsExpanded, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                    <ScrollViewer
+                        MaxHeight="140"
+                        HorizontalScrollBarVisibility="Auto"
+                        HorizontalScrollMode="Auto"
+                        VerticalScrollBarVisibility="Auto">
                         <TextBlock
+                            FontFamily="Consolas"
+                            FontSize="12"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Text="{x:Bind ViewModel.LaunchingVersionName, Mode=OneWay}"
-                            TextTrimming="CharacterEllipsis" />
+                            IsTextSelectionEnabled="True"
+                            Text="{x:Bind ViewModel.LaunchErrorDetails, Mode=OneWay}"
+                            TextWrapping="NoWrap" />
+                    </ScrollViewer>
+                </Border>
+
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            Command="{x:Bind ViewModel.ToggleErrorDetailsCommand, Mode=OneWay}"
+                            Content="{x:Bind ViewModel.ToggleErrorDetailsText, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.HasLaunchErrorDetails, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                        <Button
+                            Command="{x:Bind ViewModel.OpenLaunchLogCommand, Mode=OneWay}"
+                            Content="打开日志"
+                            Visibility="{x:Bind ViewModel.HasLaunchErrorLogPath, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                        <Button
+                            Command="{x:Bind ViewModel.CopyLaunchErrorCommand, Mode=OneWay}"
+                            Content="{x:Bind ViewModel.CopyErrorButtonText, Mode=OneWay}" />
                     </StackPanel>
 
-                    <!-- 右侧操作：取消 / 收起 -->
                     <StackPanel
-                        Grid.Column="2"
-                        VerticalAlignment="Center"
+                        Grid.Column="1"
                         Orientation="Horizontal"
                         Spacing="8">
                         <Button
-                            Command="{x:Bind ViewModel.CancelLaunchCommand, Mode=OneWay}"
-                            Content="取消"
-                            Visibility="{x:Bind ViewModel.IsLaunching, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                            Command="{x:Bind ViewModel.ExportLastCrashLogsCommand, Mode=OneWay}"
+                            Content="导出日志包"
+                            Visibility="{x:Bind ViewModel.HasLastCrashAnalysis, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                         <Button
-                            AutomationProperties.Name="收起启动进度"
-                            Command="{x:Bind ViewModel.DismissLaunchCardCommand, Mode=OneWay}"
-                            ToolTipService.ToolTip="收起"
-                            Visibility="{x:Bind ViewModel.IsLaunching, Mode=OneWay, Converter={StaticResource CollapsedWhenTrue}}">
-                            <FontIcon FontSize="12" Glyph="&#xE711;" />
-                        </Button>
+                            Command="{x:Bind ViewModel.ShowLastCrashAnalysisCommand, Mode=OneWay}"
+                            Content="崩溃分析"
+                            Visibility="{x:Bind ViewModel.HasLastCrashAnalysis, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                        <Button
+                            Command="{x:Bind ViewModel.LaunchCommand, Mode=OneWay}"
+                            Content="重试"
+                            Style="{StaticResource AccentButtonStyle}" />
                     </StackPanel>
                 </Grid>
+            </StackPanel>
 
-                <!-- 进度条：有真实计数时切为确定进度，其余阶段显示不确定动画与步骤/耗时 -->
-                <Grid Grid.Row="1" ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <ProgressBar
-                        VerticalAlignment="Center"
-                        IsIndeterminate="{x:Bind ViewModel.IsProgressIndeterminate, Mode=OneWay}"
-                        Maximum="1"
-                        ShowError="{x:Bind ViewModel.IsLaunchFailed, Mode=OneWay}"
-                        ShowPaused="{x:Bind ViewModel.IsLaunchCanceled, Mode=OneWay}"
-                        Value="{x:Bind ViewModel.ProgressBarValue, Mode=OneWay}" />
-
-                    <TextBlock
-                        Grid.Column="1"
-                        MinWidth="96"
-                        VerticalAlignment="Center"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        HorizontalTextAlignment="Right"
-                        Style="{StaticResource CaptionTextBlockStyle}"
-                        Text="{x:Bind ViewModel.LaunchMetricText, Mode=OneWay}" />
-                </Grid>
-
-                <!-- 状态消息 + 下载统计同排显示，文件名独占下行 -->
-                <StackPanel Grid.Row="2" Spacing="2">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <TextBlock
-                            AutomationProperties.LiveSetting="Polite"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Text="{x:Bind ViewModel.LaunchStageMessage, Mode=OneWay}"
-                            TextTrimming="CharacterEllipsis" />
-
-                        <TextBlock
-                            Grid.Column="1"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Text="{x:Bind ViewModel.LaunchStats, Mode=OneWay}"
-                            Visibility="{x:Bind ViewModel.HasLaunchStats, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                    </Grid>
-
-                    <TextBlock
-                        FontFamily="Consolas"
-                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                        Style="{StaticResource CaptionTextBlockStyle}"
-                        Text="{x:Bind ViewModel.LaunchDetail, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis"
-                        Visibility="{x:Bind ViewModel.LaunchDetail, Mode=OneWay, Converter={StaticResource VisibleWhenText}}" />
-                </StackPanel>
-
-                <!-- 失败态：摘要 InfoBar + 可折叠日志尾部 + 排错操作栏 -->
-                <StackPanel
-                    Grid.Row="3"
-                    Spacing="8"
-                    Visibility="{x:Bind ViewModel.IsLaunchFailed, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                    <InfoBar
-                        IsClosable="False"
-                        IsOpen="{x:Bind ViewModel.HasLaunchError, Mode=OneWay}"
-                        Message="{x:Bind ViewModel.LaunchErrorMessage, Mode=OneWay}"
-                        Severity="Error" />
-
-                    <Border
-                        Padding="12,10"
-                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="{StaticResource ControlCornerRadius}"
-                        Visibility="{x:Bind ViewModel.IsErrorDetailsExpanded, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                        <ScrollViewer
-                            MaxHeight="140"
-                            HorizontalScrollBarVisibility="Auto"
-                            HorizontalScrollMode="Auto"
-                            VerticalScrollBarVisibility="Auto">
-                            <TextBlock
-                                FontFamily="Consolas"
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                IsTextSelectionEnabled="True"
-                                Text="{x:Bind ViewModel.LaunchErrorDetails, Mode=OneWay}"
-                                TextWrapping="NoWrap" />
-                        </ScrollViewer>
-                    </Border>
-
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button
-                                Command="{x:Bind ViewModel.ToggleErrorDetailsCommand, Mode=OneWay}"
-                                Content="{x:Bind ViewModel.ToggleErrorDetailsText, Mode=OneWay}"
-                                Visibility="{x:Bind ViewModel.HasLaunchErrorDetails, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                            <Button
-                                Command="{x:Bind ViewModel.OpenLaunchLogCommand, Mode=OneWay}"
-                                Content="打开日志"
-                                Visibility="{x:Bind ViewModel.HasLaunchErrorLogPath, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                            <Button
-                                Command="{x:Bind ViewModel.CopyLaunchErrorCommand, Mode=OneWay}"
-                                Content="{x:Bind ViewModel.CopyErrorButtonText, Mode=OneWay}" />
-                        </StackPanel>
-
+            <!-- 响应式横向步骤条 -->
+            <ItemsControl
+                Grid.Row="4"
+                HorizontalAlignment="Left"
+                ItemsSource="{x:Bind ViewModel.LaunchStages, Mode=OneWay}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="6" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LaunchStageItem">
                         <StackPanel
-                            Grid.Column="1"
                             Orientation="Horizontal"
-                            Spacing="8">
-                            <Button
-                                Command="{x:Bind ViewModel.ExportLastCrashLogsCommand, Mode=OneWay}"
-                                Content="导出日志包"
-                                Visibility="{x:Bind ViewModel.HasLastCrashAnalysis, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                            <Button
-                                Command="{x:Bind ViewModel.ShowLastCrashAnalysisCommand, Mode=OneWay}"
-                                Content="查看崩溃分析"
-                                Visibility="{x:Bind ViewModel.HasLastCrashAnalysis, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                            <Button
-                                Command="{x:Bind ViewModel.LaunchCommand, Mode=OneWay}"
-                                Content="重试"
-                                Style="{StaticResource AccentButtonStyle}" />
-                        </StackPanel>
-                    </Grid>
-                </StackPanel>
-
-                <!-- 响应式横向步骤条 -->
-                <ItemsControl
-                    Grid.Row="4"
-                    HorizontalAlignment="Center"
-                    ItemsSource="{x:Bind ViewModel.LaunchStages, Mode=OneWay}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" Spacing="6" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:LaunchStageItem">
-                            <StackPanel
-                                Orientation="Horizontal"
-                                Spacing="6"
-                                ToolTipService.ToolTip="{x:Bind Title}">
-                                <StackPanel MinWidth="28" Spacing="4">
-                                    <Grid
-                                        Width="20"
-                                        Height="20"
-                                        HorizontalAlignment="Center">
-                                        <Ellipse
-                                            Width="8"
-                                            Height="8"
-                                            Stroke="{ThemeResource TextFillColorTertiaryBrush}"
-                                            StrokeThickness="1.5"
-                                            Visibility="{x:Bind IsPending, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                        <ProgressRing
-                                            Width="16"
-                                            Height="16"
-                                            IsActive="{x:Bind IsActive, Mode=OneWay}"
-                                            Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                        <FontIcon
-                                            FontSize="14"
-                                            Foreground="{ThemeResource SystemFillColorSuccessBrush}"
-                                            Glyph="&#xE73E;"
-                                            Visibility="{x:Bind IsDone, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                        <FontIcon
-                                            FontSize="14"
-                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                                            Glyph="&#xE783;"
-                                            Visibility="{x:Bind IsFailed, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                        <FontIcon
-                                            FontSize="14"
-                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                            Glyph="&#xE711;"
-                                            Visibility="{x:Bind IsCanceled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                    </Grid>
-
-                                    <Grid Visibility="{x:Bind ShowTitle, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
-                                        <TextBlock
-                                            HorizontalAlignment="Center"
-                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind Title}"
-                                            TextTrimming="CharacterEllipsis"
-                                            Visibility="{x:Bind IsPending, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                        <TextBlock
-                                            HorizontalAlignment="Center"
-                                            FontWeight="SemiBold"
-                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind Title}"
-                                            TextTrimming="CharacterEllipsis"
-                                            Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                        <TextBlock
-                                            HorizontalAlignment="Center"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind Title}"
-                                            TextTrimming="CharacterEllipsis"
-                                            Visibility="{x:Bind IsDone, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                        <TextBlock
-                                            HorizontalAlignment="Center"
-                                            FontWeight="SemiBold"
-                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind Title}"
-                                            TextTrimming="CharacterEllipsis"
-                                            Visibility="{x:Bind IsFailed, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                        <TextBlock
-                                            HorizontalAlignment="Center"
-                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind Title}"
-                                            TextTrimming="CharacterEllipsis"
-                                            Visibility="{x:Bind IsCanceled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
-                                    </Grid>
-                                </StackPanel>
-
-                                <!-- 步骤之间的连接线：已完成段使用成功色高亮 -->
+                            Spacing="6"
+                            ToolTipService.ToolTip="{x:Bind Title}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
                                 <Grid
-                                    Width="12"
-                                    Height="1"
-                                    Margin="0,10,0,0"
-                                    VerticalAlignment="Top"
-                                    AutomationProperties.AccessibilityView="Raw"
-                                    Visibility="{x:Bind HasConnector, Converter={StaticResource VisibleWhenTrue}}">
-                                    <Border Background="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                    <Border
-                                        Background="{ThemeResource SystemFillColorSuccessBrush}"
-                                        Visibility="{x:Bind IsConnectorDone, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    Width="16"
+                                    Height="16"
+                                    VerticalAlignment="Center">
+                                    <Ellipse
+                                        Width="7"
+                                        Height="7"
+                                        Stroke="{ThemeResource TextFillColorTertiaryBrush}"
+                                        StrokeThickness="1.5"
+                                        Visibility="{x:Bind IsPending, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    <ProgressRing
+                                        Width="14"
+                                        Height="14"
+                                        IsActive="{x:Bind IsActive, Mode=OneWay}"
+                                        Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    <FontIcon
+                                        FontSize="12"
+                                        Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                        Glyph="&#xE73E;"
+                                        Visibility="{x:Bind IsDone, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    <FontIcon
+                                        FontSize="12"
+                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                        Glyph="&#xE783;"
+                                        Visibility="{x:Bind IsFailed, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    <FontIcon
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Glyph="&#xE711;"
+                                        Visibility="{x:Bind IsCanceled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                </Grid>
+
+                                <Grid
+                                    VerticalAlignment="Center"
+                                    Visibility="{x:Bind ShowTitle, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Title}"
+                                        Visibility="{x:Bind IsPending, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    <TextBlock
+                                        FontWeight="SemiBold"
+                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Title}"
+                                        Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Title}"
+                                        Visibility="{x:Bind IsDone, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    <TextBlock
+                                        FontWeight="SemiBold"
+                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Title}"
+                                        Visibility="{x:Bind IsFailed, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Title}"
+                                        Visibility="{x:Bind IsCanceled, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
                                 </Grid>
                             </StackPanel>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </Grid>
-        </Border>
 
-        <!-- 空闲态的启动按钮；展开后隐藏 -->
-        <Button
-            x:Name="LaunchButton"
-            MinWidth="180"
-            HorizontalAlignment="Right"
-            VerticalAlignment="Bottom"
-            Command="{x:Bind ViewModel.LaunchCommand, Mode=OneWay}"
-            IsEnabled="{x:Bind ViewModel.IsLaunching, Mode=OneWay, Converter={StaticResource InvertBool}}"
-            Style="{StaticResource SolarLaunchButtonStyle}"
-            ToolTipService.ToolTip="启动游戏 (Enter)">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <FontIcon FontSize="16" Glyph="&#xE768;" />
-                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="启动游戏" />
-            </StackPanel>
-        </Button>
-    </Grid>
+                            <!-- 步骤之间的连接线 -->
+                            <Grid
+                                Width="14"
+                                Height="1"
+                                VerticalAlignment="Center"
+                                AutomationProperties.AccessibilityView="Raw"
+                                Visibility="{x:Bind HasConnector, Converter={StaticResource VisibleWhenTrue}}">
+                                <Border Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                <Border
+                                    Background="{ThemeResource SystemFillColorSuccessBrush}"
+                                    Visibility="{x:Bind IsConnectorDone, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}" />
+                            </Grid>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Grid>
+    </Border>
 </UserControl>

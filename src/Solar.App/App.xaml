@@ -11,7 +11,7 @@
             </ResourceDictionary.MergedDictionaries>
 
             <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Default">
+                <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundBrush" Color="{ThemeResource SystemFillColorSuccess}" />
                     <SolidColorBrush
                         x:Key="SolarLaunchButtonBackgroundPointerOverBrush"
@@ -25,11 +25,19 @@
                         x:Key="SolarLaunchButtonBackgroundDisabledBrush"
                         Color="{ThemeResource SystemFillColorSuccess}"
                         Opacity="0.35" />
-                    <LinearGradientBrush x:Key="SolarHeroGlowBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Offset="0" Color="#1AF59E0B" />
-                        <GradientStop Offset="0.65" Color="#00F59E0B" />
-                    </LinearGradientBrush>
                     <SolidColorBrush x:Key="SolarSelectedCardBorderBrush" Color="{ThemeResource SystemAccentColor}" />
+
+                    <!-- 加载器差异化扁平底色与图标前景色（无渐变） -->
+                    <SolidColorBrush x:Key="SolarLoaderVanillaBgBrush" Color="#1F10B981" />
+                    <SolidColorBrush x:Key="SolarLoaderVanillaFgBrush" Color="#34D399" />
+                    <SolidColorBrush x:Key="SolarLoaderFabricBgBrush" Color="#1FD97706" />
+                    <SolidColorBrush x:Key="SolarLoaderFabricFgBrush" Color="#FBBF24" />
+                    <SolidColorBrush x:Key="SolarLoaderForgeBgBrush" Color="#1F3B82F6" />
+                    <SolidColorBrush x:Key="SolarLoaderForgeFgBrush" Color="#60A5FA" />
+                    <SolidColorBrush x:Key="SolarLoaderNeoForgeBgBrush" Color="#1FF97316" />
+                    <SolidColorBrush x:Key="SolarLoaderNeoForgeFgBrush" Color="#FB923C" />
+                    <SolidColorBrush x:Key="SolarLoaderQuiltBgBrush" Color="#1FA855F7" />
+                    <SolidColorBrush x:Key="SolarLoaderQuiltFgBrush" Color="#C084FC" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundBrush" Color="{ThemeResource SystemFillColorSuccess}" />
@@ -45,19 +53,37 @@
                         x:Key="SolarLaunchButtonBackgroundDisabledBrush"
                         Color="{ThemeResource SystemFillColorSuccess}"
                         Opacity="0.35" />
-                    <LinearGradientBrush x:Key="SolarHeroGlowBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Offset="0" Color="#14D97706" />
-                        <GradientStop Offset="0.65" Color="#00D97706" />
-                    </LinearGradientBrush>
                     <SolidColorBrush x:Key="SolarSelectedCardBorderBrush" Color="{ThemeResource SystemAccentColor}" />
+
+                    <!-- 加载器差异化扁平底色与图标前景色（无渐变） -->
+                    <SolidColorBrush x:Key="SolarLoaderVanillaBgBrush" Color="#16059669" />
+                    <SolidColorBrush x:Key="SolarLoaderVanillaFgBrush" Color="#059669" />
+                    <SolidColorBrush x:Key="SolarLoaderFabricBgBrush" Color="#16B45309" />
+                    <SolidColorBrush x:Key="SolarLoaderFabricFgBrush" Color="#B45309" />
+                    <SolidColorBrush x:Key="SolarLoaderForgeBgBrush" Color="#141D4ED8" />
+                    <SolidColorBrush x:Key="SolarLoaderForgeFgBrush" Color="#1D4ED8" />
+                    <SolidColorBrush x:Key="SolarLoaderNeoForgeBgBrush" Color="#16C2410C" />
+                    <SolidColorBrush x:Key="SolarLoaderNeoForgeFgBrush" Color="#C2410C" />
+                    <SolidColorBrush x:Key="SolarLoaderQuiltBgBrush" Color="#147E22CE" />
+                    <SolidColorBrush x:Key="SolarLoaderQuiltFgBrush" Color="#7E22CE" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundPointerOverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="SolarLaunchButtonBackgroundDisabledBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
-                    <SolidColorBrush x:Key="SolarHeroGlowBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="SolarSelectedCardBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+
+                    <SolidColorBrush x:Key="SolarLoaderVanillaBgBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="SolarLoaderVanillaFgBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
+                    <SolidColorBrush x:Key="SolarLoaderFabricBgBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="SolarLoaderFabricFgBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
+                    <SolidColorBrush x:Key="SolarLoaderForgeBgBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="SolarLoaderForgeFgBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
+                    <SolidColorBrush x:Key="SolarLoaderNeoForgeBgBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="SolarLoaderNeoForgeFgBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
+                    <SolidColorBrush x:Key="SolarLoaderQuiltBgBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="SolarLoaderQuiltFgBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
