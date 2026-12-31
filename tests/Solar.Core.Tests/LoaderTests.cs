@@ -231,4 +231,48 @@ public class ForgeInstallProfileParsingTests
         Assert.False(profile.Processors[1].AppliesToClient);
         Assert.Single(profile.Libraries);
     }
+
+    [Fact]
+    public void WrapDownloadProgressForwardsFileCountAndByteRatio()
+    {
+        var reported = new List<LoaderInstallProgress>();
+        var sink = new RecordingProgress<LoaderInstallProgress>(reported.Add);
+
+        var wrapped = LoaderInstaller.WrapDownloadProgress(sink, "正在下载加载器库");
+        Assert.NotNull(wrapped);
+
+        wrapped.Report(new Solar.Core.Download.DownloadProgress(2, 5, 250, 1000)
+        {
+            CurrentFile = "fabric-loader-0.20.1.jar",
+        });
+
+        var item = Assert.Single(reported);
+        Assert.Equal("正在下载加载器库 · fabric-loader-0.20.1.jar", item.Stage);
+        Assert.Equal(2, item.Current);
+        Assert.Equal(5, item.Total);
+        Assert.Equal(0.25, item.Ratio, precision: 5);
+    }
+
+    [Fact]
+    public void WrapDownloadProgressFallsBackToFileRatioWhenTotalBytesUnknown()
+    {
+        var reported = new List<LoaderInstallProgress>();
+        var sink = new RecordingProgress<LoaderInstallProgress>(reported.Add);
+
+        var wrapped = LoaderInstaller.WrapDownloadProgress(sink, "正在准备原版文件");
+        Assert.NotNull(wrapped);
+
+        wrapped.Report(new Solar.Core.Download.DownloadProgress(3, 6, 0, 0));
+
+        var item = Assert.Single(reported);
+        Assert.Equal("正在准备原版文件", item.Stage);
+        Assert.Equal(3, item.Current);
+        Assert.Equal(6, item.Total);
+        Assert.Equal(0.5, item.Ratio, precision: 5);
+    }
+
+    private sealed class RecordingProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
+    }
 }

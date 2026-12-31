@@ -741,7 +741,7 @@ public sealed class GameLaunchService(
                     p.Total > 0 ? $"{p.Stage} ({p.Current}/{p.Total})" : p.Stage,
                     // 只有安装步骤（processors）会给真实计数；其余子阶段是 (0, 1)，按比例算出来是 0，
                     // 让 UI 显示不确定进度即可
-                    p.Total > 0 ? (double)p.Current / p.Total : 0)));
+                    p.Ratio > 0 ? p.Ratio : p.Total > 0 ? (double)p.Current / p.Total : 0)));
 
         // 加载器直接装进该版本的文件夹：版本文件夹名就是版本 id，装完不需要再改路径
         var versionId = await installer.InstallAsync(

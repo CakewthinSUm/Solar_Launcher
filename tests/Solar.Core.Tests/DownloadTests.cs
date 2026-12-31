@@ -202,6 +202,75 @@ public class GameFileBuilderTests
             "https://resources.download.minecraft.net/ab/abcdef0123456789",
             file.Url);
     }
+
+    [Fact]
+    public void BuildClientJarUsesParentVersionIdForInheritedLoader()
+    {
+        var paths = NewPaths();
+        var builder = new GameFileBuilder(paths);
+
+        var child = new VersionDetail
+        {
+            Id = "1.20.1-Fabric_0.20.1",
+            InheritsFrom = "1.20.1",
+        };
+        var parent = new VersionDetail
+        {
+            Id = "1.20.1",
+            Downloads = new Dictionary<string, DownloadArtifact>
+            {
+                ["client"] = new()
+                {
+                    Url = "https://piston-data.mojang.com/v1/objects/abc/client.jar",
+                    Sha1 = "abc",
+                    Size = 123,
+                },
+            },
+        };
+
+        var version = new ResolvedVersion
+        {
+            Detail = VersionResolver.Merge([child, parent]),
+            Chain = [child, parent],
+        };
+
+        var clientJar = builder.BuildClientJar(version);
+
+        Assert.NotNull(clientJar);
+        Assert.Equal(paths.GetVersionJarPath("1.20.1"), clientJar.Path);
+    }
+
+    [Fact]
+    public void BuildClientJarUsesSelfVersionIdForStandaloneCustomVanilla()
+    {
+        var paths = NewPaths();
+        var builder = new GameFileBuilder(paths);
+
+        var custom = new VersionDetail
+        {
+            Id = "1.20.1-Custom",
+            Downloads = new Dictionary<string, DownloadArtifact>
+            {
+                ["client"] = new()
+                {
+                    Url = "https://piston-data.mojang.com/v1/objects/abc/client.jar",
+                    Sha1 = "abc",
+                    Size = 123,
+                },
+            },
+        };
+
+        var version = new ResolvedVersion
+        {
+            Detail = custom,
+            Chain = [custom],
+        };
+
+        var clientJar = builder.BuildClientJar(version);
+
+        Assert.NotNull(clientJar);
+        Assert.Equal(paths.GetVersionJarPath("1.20.1-Custom"), clientJar.Path);
+    }
 }
 
 public class NativeExtractTaskTests

@@ -14,7 +14,7 @@ using Solar.Core.Versions;
 namespace Solar.Core.Loaders;
 
 /// <summary>安装进度。</summary>
-public sealed record LoaderInstallProgress(string Stage, int Current, int Total);
+public sealed record LoaderInstallProgress(string Stage, int Current, int Total, double Ratio = 0);
 
 public interface ILoaderInstaller
 {
@@ -78,7 +78,11 @@ public sealed class LoaderInstaller(
             Id = minecraftVersion,
             MinecraftVersion = minecraftVersion,
         };
-        await downloader.DownloadAsync(scratch, vanilla, null, ct).ConfigureAwait(false);
+        await downloader.DownloadAsync(
+            scratch,
+            vanilla,
+            WrapDownloadProgress(progress, "正在准备原版文件"),
+            ct).ConfigureAwait(false);
 
         return loader switch
         {
@@ -126,7 +130,11 @@ public sealed class LoaderInstaller(
         // 加载器自己的库（含它引用的原版库）交给下载器补齐
         progress?.Report(new LoaderInstallProgress("正在下载加载器库", 0, 1));
         var resolved = await resolver.ResolveAsync(versionId, ct).ConfigureAwait(false);
-        await downloader.DownloadAsync(scratch, resolved, null, ct).ConfigureAwait(false);
+        await downloader.DownloadAsync(
+            scratch,
+            resolved,
+            WrapDownloadProgress(progress, "正在下载加载器库"),
+            ct).ConfigureAwait(false);
 
         logger.LogInformation("{Loader} {Version} 安装完成: {Id}", loaderName, loaderVersion, versionId);
         return versionId;
@@ -170,7 +178,11 @@ public sealed class LoaderInstaller(
             // 先补齐版本 JSON 声明的库
             progress?.Report(new LoaderInstallProgress("正在下载加载器库", 0, 1));
             var resolved = await resolver.ResolveAsync(versionId, ct).ConfigureAwait(false);
-            await downloader.DownloadAsync(scratch, resolved, null, ct).ConfigureAwait(false);
+            await downloader.DownloadAsync(
+                scratch,
+                resolved,
+                WrapDownloadProgress(progress, "正在下载加载器库"),
+                ct).ConfigureAwait(false);
 
             // 再跑 processor 产出客户端 artifact
             var profileEntry = archive.GetEntry("install_profile.json");
@@ -598,6 +610,22 @@ public sealed class LoaderInstaller(
         }
 
         return json;
+    }
+
+    internal static IProgress<DownloadProgress>? WrapDownloadProgress(
+        IProgress<LoaderInstallProgress>? progress,
+        string stage) =>
+        progress is null
+            ? null
+            : new DirectProgress<DownloadProgress>(p => progress.Report(new LoaderInstallProgress(
+                string.IsNullOrEmpty(p.CurrentFile) ? stage : $"{stage} · {p.CurrentFile}",
+                p.CompletedFiles,
+                p.TotalFiles,
+                p.TotalBytes > 0 ? p.Ratio : p.TotalFiles > 0 ? (double)p.CompletedFiles / p.TotalFiles : 0)));
+
+    private sealed class DirectProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
     }
 
     private static void TryDeleteDirectory(string directory)
