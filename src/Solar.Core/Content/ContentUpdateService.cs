@@ -68,6 +68,21 @@ public interface IContentUpdateService
         GameVersion? targetGameVersion = null,
         CancellationToken ct = default) =>
         ApplyUpdateAsync(kind, gameDirectory, currentPack, currentMatch, targetVersion, ct);
+
+    /// <summary>
+    /// 安全应用一次更新，并支持 <paramref name="keepOldInLibrary"/>（分叉升级时将旧文件保留在 <c>modslibrary/</c> 供其他集使用）。
+    /// </summary>
+    Task<ContentUpdateApplyResult> ApplyUpdateAsync(
+        ContentKind kind,
+        string gameDirectory,
+        ContentPack currentPack,
+        ContentOnlineMatch currentMatch,
+        ModVersion targetVersion,
+        IReadOnlyList<ContentPack>? extraObsoletePacks,
+        GameVersion? targetGameVersion,
+        bool keepOldInLibrary,
+        CancellationToken ct = default) =>
+        ApplyUpdateAsync(kind, gameDirectory, currentPack, currentMatch, targetVersion, extraObsoletePacks, targetGameVersion, ct);
 }
 
 public sealed class ContentUpdateService(
@@ -113,6 +128,32 @@ public sealed class ContentUpdateService(
         var projectType = ToProjectType(kind);
         var loader = isMod ? targetVersion.Loader : (ModLoader?)null;
         var envLabel = FormatEnvironment(mcVersion, loader);
+
+        // 跨版本 / 跨加载器防误更：避免在 1.21.4 Fabric 下把仓库中 1.20.1 Forge 的 Mod 误升成 1.21.4
+        if (onlineMatch.GameVersions is { Count: > 0 } matchMcVersions
+            && !matchMcVersions.Contains(mcVersion, StringComparer.OrdinalIgnoreCase))
+        {
+            return new ContentUpdateCheckResult(
+                ContentUpdateStatus.UnsupportedEnvironment,
+                Message: $"该文件适配 {string.Join("/", matchMcVersions.Take(3))}，与当前版本 {envLabel} 不匹配，已跳过跨版本更新。");
+        }
+
+        if (isMod && loader is not null && onlineMatch.Loaders is { Count: > 0 } matchLoaders
+            && !IsLoaderListCompatible(matchLoaders, loader.Value))
+        {
+            return new ContentUpdateCheckResult(
+                ContentUpdateStatus.UnsupportedEnvironment,
+                Message: $"该文件加载器（{string.Join("/", matchLoaders)}）与当前版本 {envLabel} 不匹配，已跳过跨加载器更新。");
+        }
+
+        if (isMod && loader is not null && !string.IsNullOrWhiteSpace(metadata.Loader)
+            && TryParseLoaderName(metadata.Loader, out var localLoader)
+            && !IsLoaderCompatible(localLoader, loader.Value))
+        {
+            return new ContentUpdateCheckResult(
+                ContentUpdateStatus.UnsupportedEnvironment,
+                Message: $"该文件本地标识为 {metadata.Loader}，与当前版本 {envLabel} 不匹配，已跳过跨加载器更新。");
+        }
 
         IReadOnlyList<ModVersion> versions;
         try
@@ -241,7 +282,7 @@ public sealed class ContentUpdateService(
         CancellationToken ct = default) =>
         ApplyUpdateAsync(kind, gameDirectory, currentPack, currentMatch, targetVersion, extraObsoletePacks: null, targetGameVersion: null, ct);
 
-    public async Task<ContentUpdateApplyResult> ApplyUpdateAsync(
+    public Task<ContentUpdateApplyResult> ApplyUpdateAsync(
         ContentKind kind,
         string gameDirectory,
         ContentPack currentPack,
@@ -249,6 +290,18 @@ public sealed class ContentUpdateService(
         ModVersion targetVersion,
         IReadOnlyList<ContentPack>? extraObsoletePacks,
         GameVersion? targetGameVersion = null,
+        CancellationToken ct = default) =>
+        ApplyUpdateAsync(kind, gameDirectory, currentPack, currentMatch, targetVersion, extraObsoletePacks, targetGameVersion, keepOldInLibrary: false, ct);
+
+    public async Task<ContentUpdateApplyResult> ApplyUpdateAsync(
+        ContentKind kind,
+        string gameDirectory,
+        ContentPack currentPack,
+        ContentOnlineMatch currentMatch,
+        ModVersion targetVersion,
+        IReadOnlyList<ContentPack>? extraObsoletePacks,
+        GameVersion? targetGameVersion,
+        bool keepOldInLibrary,
         CancellationToken ct = default)
     {
         if (currentPack.IsDirectory || kind == ContentKind.Saves)
@@ -256,33 +309,50 @@ public sealed class ContentUpdateService(
             throw new InvalidOperationException("当前条目不支持自动更新。");
         }
 
-        var contentDir = Path.Combine(gameDirectory, ContentFolders.GetFolderName(kind));
-        Directory.CreateDirectory(contentDir);
+        var isMod = kind == ContentKind.Mods;
+        var libraryDir = ContentFolders.GetModsLibraryDirectory(gameDirectory);
+        var modsDir = Path.Combine(gameDirectory, ContentFolders.GetFolderName(kind));
+        var targetDir = isMod && currentPack.IsInLibrary ? libraryDir : modsDir;
+        Directory.CreateDirectory(targetDir);
 
-        var safeTarget = ModInstaller.ResolveSafeFilePath(contentDir, targetVersion.File.FileName);
-        if (currentPack.IsDisabled)
+        var safeTarget = ModInstaller.ResolveSafeFilePath(targetDir, targetVersion.File.FileName);
+        if (!currentPack.IsInLibrary && currentPack.IsDisabled)
         {
             safeTarget += ContentPack.DisabledSuffix;
         }
 
         var oldPath = Path.GetFullPath(currentPack.FullPath);
-        var root = Path.GetFullPath(contentDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var root = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!oldPath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException($"{oldPath} 不在 {contentDir} 内，已拒绝更新。");
+            throw new InvalidOperationException($"{oldPath} 不在 {targetDir} 内，已拒绝更新。");
         }
 
-        // 先下载到唯一临时文件并校验 SHA-1，避免失败/取消或文件被占用时损坏旧文件或留下重复 mod
-        var stagingPath = Path.Combine(contentDir, $".{Path.GetFileName(safeTarget)}.{Guid.NewGuid():N}.updating");
-        var tempOldPath = Path.Combine(contentDir, $".{Path.GetFileName(oldPath)}.{Guid.NewGuid():N}.updating-old");
+        // 先下载到唯一临时文件并校验 SHA-1，若本地 mods/ 或 modslibrary/ 已存在相同 SHA-1 的目标文件则直接复用（零重复下载）
+        var stagingPath = Path.Combine(targetDir, $".{Path.GetFileName(safeTarget)}.{Guid.NewGuid():N}.updating");
+        var tempOldPath = Path.Combine(targetDir, $".{Path.GetFileName(oldPath)}.{Guid.NewGuid():N}.updating-old");
         var movedOldToTemp = false;
+        var reusedLocalFile = false;
         var archivedPaths = new List<string>();
 
         try
         {
-            await downloader.DownloadAsync(targetVersion.File, stagingPath, ct).ConfigureAwait(false);
+            var reusableSource = isMod
+                ? FindReusableFileBySha1(modsDir, libraryDir, targetVersion.File.FileName, targetVersion.File.Sha1, oldPath)
+                : null;
 
-            if (kind == ContentKind.Mods && targetGameVersion is not null)
+            if (reusableSource is not null)
+            {
+                File.Copy(reusableSource, stagingPath, overwrite: true);
+                reusedLocalFile = true;
+                logger.LogInformation("更新 {Title} 复用本地同 SHA-1 文件: {Path}", currentMatch.Project.Title, reusableSource);
+            }
+            else
+            {
+                await downloader.DownloadAsync(targetVersion.File, stagingPath, ct).ConfigureAwait(false);
+            }
+
+            if (isMod && targetGameVersion is not null)
             {
                 var compat = ModLoaderCompatibilityChecker.Check(stagingPath, targetGameVersion);
                 if (!compat.IsCompatible)
@@ -307,7 +377,7 @@ public sealed class ContentUpdateService(
             // 如果目标位置已有同名文件（非原文件本身），也安全替换
             if (File.Exists(safeTarget) && !string.Equals(safeTarget, oldPath, StringComparison.OrdinalIgnoreCase))
             {
-                var conflictBackup = Path.Combine(contentDir, $".{Path.GetFileName(safeTarget)}.{Guid.NewGuid():N}.conflict");
+                var conflictBackup = Path.Combine(targetDir, $".{Path.GetFileName(safeTarget)}.{Guid.NewGuid():N}.conflict");
                 File.Move(safeTarget, conflictBackup);
                 try
                 {
@@ -327,17 +397,53 @@ public sealed class ContentUpdateService(
 
             if (movedOldToTemp)
             {
-                var finalBackupPath = ContentBackupHelper.BuildBackupPath(oldPath);
-                try
+                if (isMod && keepOldInLibrary && !string.Equals(safeTarget, oldPath, StringComparison.OrdinalIgnoreCase))
                 {
-                    File.Move(tempOldPath, finalBackupPath);
-                    archivedPaths.Add(finalBackupPath);
+                    // 分叉升级：将旧文件保留在 modslibrary/ 供其他 Mod 集继续使用
+                    Directory.CreateDirectory(libraryDir);
+                    var baseOldName = ModProfileService.NormalizeBaseFileName(currentPack.Name);
+                    var libraryKeepPath = Path.Combine(libraryDir, baseOldName);
+                    try
+                    {
+                        if (!File.Exists(libraryKeepPath))
+                        {
+                            File.Move(tempOldPath, libraryKeepPath);
+                            logger.LogInformation("分叉升级：已将旧版保留至 modslibrary/{Name}", baseOldName);
+                        }
+                        else
+                        {
+                            TryDelete(tempOldPath);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        logger.LogWarning(ex, "将旧版本保留至 modslibrary 失败: {Path}", libraryKeepPath);
+                        TryMoveBack(tempOldPath, ContentBackupHelper.BuildBackupPath(oldPath));
+                    }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                else
                 {
-                    logger.LogWarning(ex, "将旧版本归档为 .bak 失败: {Path}", finalBackupPath);
-                    TryDelete(tempOldPath);
+                    var finalBackupPath = ContentBackupHelper.BuildBackupPath(oldPath);
+                    try
+                    {
+                        File.Move(tempOldPath, finalBackupPath);
+                        archivedPaths.Add(finalBackupPath);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        logger.LogWarning(ex, "将旧版本归档为 .bak 失败: {Path}", finalBackupPath);
+                        TryDelete(tempOldPath);
+                    }
                 }
+            }
+
+            // 如果是从同目录/仓库复用且不是旧文件本身，若来源恰好在 modslibrary/ 而新文件进了 mods/，清掉重复副本（保留其他集引用不受影响）
+            if (reusedLocalFile && reusableSource is not null
+                && !string.Equals(Path.GetFullPath(reusableSource), Path.GetFullPath(safeTarget), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Path.GetDirectoryName(Path.GetFullPath(reusableSource)), Path.GetFullPath(libraryDir), StringComparison.OrdinalIgnoreCase)
+                && !currentPack.IsInLibrary)
+            {
+                TryDelete(reusableSource);
             }
 
             if (extraObsoletePacks is { Count: > 0 })
@@ -358,7 +464,8 @@ public sealed class ContentUpdateService(
 
                     try
                     {
-                        if (ContentBackupHelper.ArchiveToBackup(contentDir, extraFull) is { } extraBackup)
+                        var extraDir = isMod && extra.IsInLibrary ? libraryDir : modsDir;
+                        if (ContentBackupHelper.ArchiveToBackup(extraDir, extraFull) is { } extraBackup)
                         {
                             archivedPaths.Add(extraBackup);
                         }
@@ -387,7 +494,8 @@ public sealed class ContentUpdateService(
             safeTarget,
             IsDirectory: false,
             fileInfo.Exists ? fileInfo.Length : 0,
-            fileInfo.Exists ? fileInfo.LastWriteTimeUtc : DateTimeOffset.UtcNow);
+            fileInfo.Exists ? fileInfo.LastWriteTimeUtc : DateTimeOffset.UtcNow,
+            IsInLibrary: currentPack.IsInLibrary);
 
         var updatedMetadata = metadataReader.Read(kind, updatedPack, computeHash: false);
         var sha1 = !string.IsNullOrWhiteSpace(targetVersion.File.Sha1)
@@ -432,6 +540,96 @@ public sealed class ContentUpdateService(
         }
 
         return version.Loaders.Count > 0 && version.Loaders.Contains(loader.Value);
+    }
+
+    private static bool IsLoaderCompatible(ModLoader fileLoader, ModLoader targetLoader) =>
+        fileLoader == targetLoader || (targetLoader == ModLoader.Quilt && fileLoader == ModLoader.Fabric);
+
+    private static bool IsLoaderListCompatible(IReadOnlyList<ModLoader> fileLoaders, ModLoader targetLoader) =>
+        fileLoaders.Any(l => IsLoaderCompatible(l, targetLoader));
+
+    private static bool TryParseLoaderName(string raw, out ModLoader loader)
+    {
+        loader = ModLoader.Vanilla;
+        var trimmed = raw.Trim();
+        if (trimmed.Equals("Fabric", StringComparison.OrdinalIgnoreCase))
+        {
+            loader = ModLoader.Fabric;
+            return true;
+        }
+
+        if (trimmed.Equals("Quilt", StringComparison.OrdinalIgnoreCase))
+        {
+            loader = ModLoader.Quilt;
+            return true;
+        }
+
+        if (trimmed.Equals("NeoForge", StringComparison.OrdinalIgnoreCase))
+        {
+            loader = ModLoader.NeoForge;
+            return true;
+        }
+
+        if (trimmed.Equals("Forge", StringComparison.OrdinalIgnoreCase))
+        {
+            loader = ModLoader.Forge;
+            return true;
+        }
+
+        return false;
+    }
+
+    private string? FindReusableFileBySha1(
+        string modsDir,
+        string libraryDir,
+        string targetFileName,
+        string? expectedSha1,
+        string excludeFullPath)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSha1))
+        {
+            return null;
+        }
+
+        var expected = expectedSha1.Trim();
+        var candidates = new[]
+        {
+            Path.Combine(modsDir, targetFileName),
+            Path.Combine(modsDir, targetFileName + ContentPack.DisabledSuffix),
+            Path.Combine(libraryDir, targetFileName),
+            Path.Combine(libraryDir, targetFileName + ContentPack.DisabledSuffix),
+        };
+
+        var excluded = Path.GetFullPath(excludeFullPath);
+        foreach (var candidate in candidates)
+        {
+            if (!File.Exists(candidate))
+            {
+                continue;
+            }
+
+            var full = Path.GetFullPath(candidate);
+            if (string.Equals(full, excluded, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            try
+            {
+                var info = new FileInfo(full);
+                var pack = new ContentPack(info.Name, full, IsDirectory: false, info.Length, info.LastWriteTimeUtc);
+                var sha1 = metadataReader.ComputeSha1(pack);
+                if (!string.IsNullOrWhiteSpace(sha1) && string.Equals(sha1, expected, StringComparison.OrdinalIgnoreCase))
+                {
+                    return full;
+                }
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        return null;
     }
 
     private static bool IsReleaseChannelAllowed(ModReleaseType current, ModReleaseType candidate) =>

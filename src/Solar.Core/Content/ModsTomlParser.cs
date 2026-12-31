@@ -13,7 +13,8 @@ internal sealed record ModsTomlData(
     string? IssueTrackerUrl,
     string? LogoFile,
     string? License,
-    IReadOnlyList<string> Dependencies);
+    IReadOnlyList<string> Dependencies,
+    string? MinecraftVersionRange = null);
 
 /// <summary>
 /// 面向 Forge <c>META-INF/mods.toml</c> 与 NeoForge <c>META-INF/neoforge.mods.toml</c> 的精简解析器，
@@ -112,11 +113,18 @@ internal static class ModsTomlParser
 
         var primaryModId = Get(firstMod, "modId");
         var depIds = new List<string>();
+        string? minecraftVersionRange = null;
         foreach (var dep in dependencies)
         {
             var depId = Get(dep, "modId");
-            if (depId is null || depId.Equals("minecraft", StringComparison.OrdinalIgnoreCase))
+            if (depId is null)
             {
+                continue;
+            }
+
+            if (depId.Equals("minecraft", StringComparison.OrdinalIgnoreCase))
+            {
+                minecraftVersionRange ??= Get(dep, "versionRange");
                 continue;
             }
 
@@ -152,7 +160,8 @@ internal static class ModsTomlParser
             IssueTrackerUrl: Get(root, "issueTrackerURL"),
             LogoFile: Get(firstMod, "logoFile") ?? Get(root, "logoFile"),
             License: Get(root, "license"),
-            Dependencies: depIds);
+            Dependencies: depIds,
+            MinecraftVersionRange: minecraftVersionRange);
     }
 
     /// <summary>解析 <c>META-INF/MANIFEST.MF</c>（支持 RFC 续行折叠）。</summary>

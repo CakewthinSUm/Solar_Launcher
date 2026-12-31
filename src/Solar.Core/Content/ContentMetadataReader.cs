@@ -210,10 +210,16 @@ public sealed class ContentMetadataReader(AppPaths paths) : IContentMetadataRead
             var iconPath = ExtractIcon(pack, entries, iconEntry);
 
             var deps = new List<string>();
+            string? mcVersion = null;
             if (TryGetProperty(root, "depends", out var depends) && depends.ValueKind == JsonValueKind.Object)
             {
                 foreach (var prop in depends.EnumerateObject())
                 {
+                    if (prop.Name.Equals("minecraft", StringComparison.OrdinalIgnoreCase))
+                    {
+                        mcVersion = ContentMetadata.NormalizeMcVersionSpec(ReadElementStringOrArrayJoined(prop.Value));
+                    }
+
                     if (!IsBuiltInModId(prop.Name))
                     {
                         deps.Add(prop.Name);
@@ -229,6 +235,7 @@ public sealed class ContentMetadataReader(AppPaths paths) : IContentMetadataRead
                 Description = EmptyToNull(description),
                 Authors = authors,
                 Loader = "Fabric",
+                MinecraftVersion = mcVersion,
                 License = EmptyToNull(license),
                 HomepageUrl = homepage,
                 SourceUrl = sources,
@@ -293,6 +300,7 @@ public sealed class ContentMetadataReader(AppPaths paths) : IContentMetadataRead
             }
 
             var deps = new List<string>();
+            string? mcVersion = null;
             if (TryGetProperty(loader, "depends", out var depends) && depends.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in depends.EnumerateArray())
@@ -302,6 +310,14 @@ public sealed class ContentMetadataReader(AppPaths paths) : IContentMetadataRead
                         : item.ValueKind == JsonValueKind.Object
                             ? GetString(item, "id")
                             : null;
+                    if (depId is not null && depId.Equals("minecraft", StringComparison.OrdinalIgnoreCase) && item.ValueKind == JsonValueKind.Object)
+                    {
+                        if (TryGetProperty(item, "versions", out var versionsEl))
+                        {
+                            mcVersion ??= ContentMetadata.NormalizeMcVersionSpec(ReadElementStringOrArrayJoined(versionsEl));
+                        }
+                    }
+
                     if (!string.IsNullOrWhiteSpace(depId) && !IsBuiltInModId(depId) && !deps.Contains(depId, StringComparer.OrdinalIgnoreCase))
                     {
                         deps.Add(depId);
@@ -317,6 +333,7 @@ public sealed class ContentMetadataReader(AppPaths paths) : IContentMetadataRead
                 Description = EmptyToNull(description),
                 Authors = authors,
                 Loader = "Quilt",
+                MinecraftVersion = mcVersion,
                 License = EmptyToNull(license),
                 HomepageUrl = homepage,
                 SourceUrl = sources,
@@ -362,6 +379,7 @@ public sealed class ContentMetadataReader(AppPaths paths) : IContentMetadataRead
             Description = EmptyToNull(ContentMetadata.StripMinecraftFormatting(data.Description)),
             Authors = authors,
             Loader = loaderName,
+            MinecraftVersion = ContentMetadata.NormalizeMcVersionSpec(data.MinecraftVersionRange),
             License = data.License,
             HomepageUrl = ContentMetadata.SanitizeHttpUrl(data.DisplayUrl),
             IssuesUrl = ContentMetadata.SanitizeHttpUrl(data.IssueTrackerUrl),
@@ -424,6 +442,7 @@ public sealed class ContentMetadataReader(AppPaths paths) : IContentMetadataRead
                 Description = EmptyToNull(ContentMetadata.StripMinecraftFormatting(GetString(first, "description"))),
                 Authors = authors,
                 Loader = "Forge",
+                MinecraftVersion = ContentMetadata.NormalizeMcVersionSpec(GetString(first, "mcversion")),
                 HomepageUrl = ContentMetadata.SanitizeHttpUrl(GetString(first, "url")),
                 IconPath = ExtractIcon(pack, entries, GetString(first, "logoFile")),
                 Dependencies = ReadStringOrPersonList(first, "requiredMods")
@@ -462,6 +481,7 @@ public sealed class ContentMetadataReader(AppPaths paths) : IContentMetadataRead
                 Description = EmptyToNull(ContentMetadata.StripMinecraftFormatting(GetString(root, "description"))),
                 Authors = SplitAuthors(GetString(root, "author")),
                 Loader = "LiteLoader",
+                MinecraftVersion = ContentMetadata.NormalizeMcVersionSpec(GetString(root, "mcversion")),
                 HomepageUrl = ContentMetadata.SanitizeHttpUrl(GetString(root, "url")),
                 FormatInfo = GetString(root, "mcversion") is { Length: > 0 } mc ? $"MC {mc}" : null,
                 MetadataSource = "litemod.json",
@@ -922,6 +942,11 @@ public sealed class ContentMetadataReader(AppPaths paths) : IContentMetadataRead
             return null;
         }
 
+        return ReadElementStringOrArrayJoined(element);
+    }
+
+    private static string? ReadElementStringOrArrayJoined(JsonElement element)
+    {
         if (element.ValueKind == JsonValueKind.String)
         {
             return element.GetString();

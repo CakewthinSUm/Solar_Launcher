@@ -133,6 +133,7 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
     private readonly IModTranslationService _translations;
     private readonly IDialogService _dialogs;
     private readonly ILogger<ContentDetailViewModel> _logger;
+    private readonly IModProfileService? _modProfiles;
 
     private ContentSectionInfo _section = ContentSectionInfo.All[0];
     private string _gameDirectory = "";
@@ -471,7 +472,8 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
         IModCatalogService catalog,
         IModTranslationService translations,
         IDialogService dialogs,
-        ILogger<ContentDetailViewModel> logger)
+        ILogger<ContentDetailViewModel> logger,
+        IModProfileService? modProfiles = null)
     {
         _content = content;
         _metadataReader = metadataReader;
@@ -481,6 +483,7 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
         _translations = translations;
         _dialogs = dialogs;
         _logger = logger;
+        _modProfiles = modProfiles;
     }
 
     public override Task OnNavigatedToAsync(object? parameter)
@@ -674,9 +677,21 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
         try
         {
             ErrorMessage = null;
+            var oldName = _pack.Name;
             var restored = _content.RestoreBackup(_section.Kind, _gameDirectory, _pack, backup.Pack);
             _pack = restored;
             _metadata = await Task.Run(() => _metadataReader.Read(_section.Kind, restored, computeHash: true));
+            if (_section.Kind == ContentKind.Mods)
+            {
+                _modProfiles?.OnFileReplaced(
+                    _gameDirectory,
+                    oldName,
+                    restored.Name,
+                    _metadata.ModId,
+                    DisplayName,
+                    ModProfileUpdateMode.SyncAllReferencingProfiles);
+            }
+
             _onlineMatch = null;
             _updateCheck = null;
             _onlineIconFailed = false;
@@ -843,6 +858,35 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
 
         try
         {
+            var oldName = _pack.Name;
+            var updateMode = ModProfileUpdateMode.SyncAllReferencingProfiles;
+            var keepOldInLibrary = false;
+
+            if (_section.Kind == ContentKind.Mods && _modProfiles is not null)
+            {
+                var otherProfiles = _modProfiles.GetOtherProfilesForFile(_gameDirectory, oldName);
+                if (otherProfiles.Count > 0)
+                {
+                    var names = string.Join("、", otherProfiles.Select(p => p.Name));
+                    var (confirmed, syncAll) = await _dialogs.ShowConfirmWithCheckBoxAsync(
+                        "更新共享 Mod 文件",
+                        $"此文件同时被其他 Mod 集引用：{names}。\n是否将所有引用集同步更新至新版本？",
+                        "同步更新上述 Mod 集（取消勾选则将旧文件保留在 modslibrary 供其他集继续使用）",
+                        "更新",
+                        "取消",
+                        defaultChecked: true);
+                    if (!confirmed)
+                    {
+                        return;
+                    }
+
+                    updateMode = syncAll
+                        ? ModProfileUpdateMode.SyncAllReferencingProfiles
+                        : ModProfileUpdateMode.ForkCurrentProfileOnly;
+                    keepOldInLibrary = !syncAll;
+                }
+            }
+
             IsApplyingUpdate = true;
             OnPropertyChanged(nameof(CanCheckDetailUpdate));
             OnPropertyChanged(nameof(CanApplyDetailUpdate));
@@ -856,7 +900,19 @@ public sealed partial class ContentDetailViewModel : ViewModelBase
                 match,
                 candidate,
                 extraObsoletePacks: null,
-                targetGameVersion: ActiveGameVersion);
+                targetGameVersion: ActiveGameVersion,
+                keepOldInLibrary: keepOldInLibrary);
+
+            if (_section.Kind == ContentKind.Mods)
+            {
+                _modProfiles?.OnFileReplaced(
+                    _gameDirectory,
+                    oldName,
+                    applied.Pack.Name,
+                    applied.Metadata.ModId,
+                    applied.OnlineMatch.Project.Title,
+                    updateMode);
+            }
 
             _pack = applied.Pack;
             _metadata = applied.Metadata;

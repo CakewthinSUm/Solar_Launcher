@@ -213,9 +213,12 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
 
-                                    <Button
+                                    <StackPanel
                                         Grid.Column="0"
-                                        IsEnabled="{x:Bind ViewModel.IsLaunchCardOpen, Mode=OneWay, Converter={StaticResource InvertBool}}">
+                                        Orientation="Horizontal"
+                                        Spacing="8">
+                                        <Button
+                                            IsEnabled="{x:Bind ViewModel.IsLaunchCardOpen, Mode=OneWay, Converter={StaticResource InvertBool}}">
                                         <Button.Flyout>
                                             <Flyout
                                                 x:Name="VersionSwitcherFlyout"
@@ -339,7 +342,74 @@
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                 Glyph="&#xE70D;" />
                                         </StackPanel>
-                                    </Button>
+                                        </Button>
+
+                                        <Button
+                                            AutomationProperties.Name="切换 Mod 集"
+                                            IsEnabled="{x:Bind ViewModel.IsLaunchCardOpen, Mode=OneWay, Converter={StaticResource InvertBool}}"
+                                            ToolTipService.ToolTip="点击快速切换 Mod 集"
+                                            Visibility="{x:Bind ViewModel.ShowModProfileBadge, Mode=OneWay, Converter={StaticResource VisibleWhenTrue}}">
+                                            <Button.Flyout>
+                                                <Flyout x:Name="ModProfileSwitcherFlyout" Placement="BottomEdgeAlignedLeft">
+                                                    <StackPanel Width="280" Spacing="8">
+                                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="快速切换 Mod 集" />
+                                                        <ListView
+                                                            IsItemClickEnabled="True"
+                                                            ItemClick="ModProfileFlyout_ItemClick"
+                                                            ItemsSource="{x:Bind ViewModel.HomeModProfiles, Mode=OneWay}"
+                                                            MaxHeight="240"
+                                                            SelectionMode="None">
+                                                            <ListView.ItemContainerStyle>
+                                                                <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                                    <Setter Property="Padding" Value="8,6" />
+                                                                </Style>
+                                                            </ListView.ItemContainerStyle>
+                                                            <ListView.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:ModProfileChoiceItem">
+                                                                    <Grid ColumnSpacing="8">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="*" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <StackPanel Grid.Column="0" Spacing="1">
+                                                                            <TextBlock Style="{StaticResource BodyTextBlockStyle}" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                                                            <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind SubtitleText}" TextTrimming="CharacterEllipsis" />
+                                                                        </StackPanel>
+                                                                        <FontIcon
+                                                                            Grid.Column="1"
+                                                                            VerticalAlignment="Center"
+                                                                            FontSize="12"
+                                                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                                            Glyph="&#xE73E;"
+                                                                            Visibility="{x:Bind IsActive, Converter={StaticResource VisibleWhenTrue}}" />
+                                                                    </Grid>
+                                                                </DataTemplate>
+                                                            </ListView.ItemTemplate>
+                                                        </ListView>
+                                                        <Button
+                                                            HorizontalAlignment="Stretch"
+                                                            Click="ManageModProfilesFromHome_Click"
+                                                            Content="管理 Mod 集…" />
+                                                    </StackPanel>
+                                                </Flyout>
+                                            </Button.Flyout>
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon
+                                                    FontSize="13"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Glyph="&#xE8F1;" />
+                                                <TextBlock
+                                                    MaxWidth="190"
+                                                    Text="{x:Bind ViewModel.ActiveModProfileBadgeText, Mode=OneWay}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <FontIcon
+                                                    FontSize="10"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Glyph="&#xE70D;" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
 
                                     <StackPanel
                                         Grid.Column="1"

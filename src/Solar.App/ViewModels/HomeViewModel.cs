@@ -7,6 +7,7 @@ using Microsoft.UI.Windowing;
 using Solar.App.Formatting;
 using Solar.App.Services;
 using Solar.Core.Accounts;
+using Solar.Core.Content;
 using Solar.Core.Download;
 using Solar.Core.Java;
 using Solar.Core.Launch;
@@ -98,6 +99,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     private readonly IDialogService _dialogs;
     private readonly TaskbarProgressService _taskbar;
     private readonly GameProcessCoordinator _processCoordinator;
+    private readonly IModProfileService _modProfiles;
     private readonly ILogger<HomeViewModel> _logger;
 
     private CancellationTokenSource? _launchCts;
@@ -152,6 +154,14 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _selectedVersionModsText = "";
+
+    [ObservableProperty]
+    private string _activeModProfileBadgeText = "";
+
+    [ObservableProperty]
+    private bool _showModProfileBadge;
+
+    public ObservableCollection<ModProfileChoiceItem> HomeModProfiles { get; } = new();
 
     [ObservableProperty]
     private bool _isFavoritesFilter;
@@ -267,6 +277,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         IDialogService dialogs,
         TaskbarProgressService taskbar,
         GameProcessCoordinator processCoordinator,
+        IModProfileService modProfiles,
         ILogger<HomeViewModel> logger)
     {
         _versions = versions;
@@ -281,6 +292,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         _dialogs = dialogs;
         _taskbar = taskbar;
         _processCoordinator = processCoordinator;
+        _modProfiles = modProfiles;
         _logger = logger;
     }
 
@@ -679,14 +691,114 @@ public sealed partial class HomeViewModel : ViewModelBase
     private void UpdateEnvironmentInfo()
     {
         var version = SelectedVersion;
-        var modCount = version is null
+        var gameDir = version is null
+            ? null
+            : _paths.ResolveGameDirectory(version.Id, version.VersionIsolation);
+        var modCount = gameDir is null
             ? 0
-            : MemoryAllocationService.CountMods(_paths.ResolveGameDirectory(version.Id, version.VersionIsolation));
+            : MemoryAllocationService.CountMods(gameDir);
 
         SelectedVersionModsText = modCount > 0 ? $"{modCount} 个 Mod" : "";
+        RefreshHomeModProfiles(version, gameDir, modCount);
 
         UpdateJavaCard(version);
         UpdateMemoryCard(version, modCount);
+    }
+
+    private void RefreshHomeModProfiles(GameVersion? version, string? gameDir, int modCount)
+    {
+        HomeModProfiles.Clear();
+        if (version is null || string.IsNullOrWhiteSpace(gameDir))
+        {
+            ActiveModProfileBadgeText = "";
+            ShowModProfileBadge = false;
+            return;
+        }
+
+        var config = _modProfiles.Load(gameDir);
+        var activeProfile = string.IsNullOrWhiteSpace(config.ActiveProfileId)
+            ? null
+            : config.Profiles.FirstOrDefault(p => string.Equals(p.Id, config.ActiveProfileId, StringComparison.OrdinalIgnoreCase));
+
+        HomeModProfiles.Add(ModProfileChoiceItem.FreeMode());
+        HomeModProfiles[0].IsActive = activeProfile is null;
+
+        foreach (var profile in config.Profiles
+                     .OrderByDescending(p => p.IsEnvironmentCompatible(version))
+                     .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            HomeModProfiles.Add(ModProfileChoiceItem.FromProfile(profile, version, config.ActiveProfileId));
+        }
+
+        if (activeProfile is not null)
+        {
+            ActiveModProfileBadgeText = activeProfile.Name;
+        }
+        else if (config.Profiles.Count > 0)
+        {
+            ActiveModProfileBadgeText = "Mod 集（自由）";
+        }
+        else
+        {
+            ActiveModProfileBadgeText = "Mod 集";
+        }
+
+        ShowModProfileBadge = version is not null && (modCount > 0 || config.Profiles.Count > 0);
+    }
+
+    [RelayCommand]
+    private async Task SwitchHomeModProfileAsync(ModProfileChoiceItem? choice)
+    {
+        if (choice is null || SelectedVersion is not { } version)
+        {
+            return;
+        }
+
+        var gameDir = _paths.ResolveGameDirectory(version.Id, version.VersionIsolation);
+        if (choice.IsRealProfile)
+        {
+            var config = _modProfiles.Load(gameDir);
+            var profile = config.Profiles.FirstOrDefault(p => string.Equals(p.Id, choice.Id, StringComparison.OrdinalIgnoreCase));
+            if (profile is null)
+            {
+                UpdateEnvironmentInfo();
+                return;
+            }
+
+            var compat = _modProfiles.CheckCompatibility(profile, version);
+            if (!compat.IsCompatible)
+            {
+                var confirmed = await _dialogs.ShowConfirmAsync(
+                    "Mod 集环境不匹配",
+                    compat.WarningMessage ?? "当前 Mod 集与目标版本环境不匹配，仍要切换吗？",
+                    "仍要切换",
+                    "取消");
+                if (!confirmed)
+                {
+                    return;
+                }
+            }
+        }
+
+        try
+        {
+            var result = _modProfiles.SwitchProfile(gameDir, choice.Id);
+            if (result.ActiveProfileId is not null && !string.IsNullOrWhiteSpace(version.DefaultModProfileId))
+            {
+                version.DefaultModProfileId = result.ActiveProfileId;
+                await _versions.SaveSettingsAsync(version);
+            }
+
+            UpdateEnvironmentInfo();
+            StatusMessage = result.ActiveProfileId is null
+                ? "已切换至自由模式（不限集）。"
+                : $"已切换至 Mod 集「{result.ActiveProfileName}」（启用 {result.EnabledCount}，移入仓库 {result.DisabledCount}）。";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "主页切换 Mod 集失败: {ProfileId}", choice.Id);
+            ErrorMessage = ex.Message;
+        }
     }
 
     private void UpdateJavaCard(GameVersion? version)

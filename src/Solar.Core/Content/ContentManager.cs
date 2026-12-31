@@ -35,6 +35,13 @@ public interface IContentManager
     /// <summary>启用或禁用文件条目（通过增删 <c>.disabled</c> 后缀），返回更新后的条目。</summary>
     ContentPack SetEnabled(ContentKind kind, string gameDirectory, ContentPack pack, bool enabled);
 
+    /// <summary>
+    /// 启用或禁用文件条目；当 <paramref name="moveToLibraryWhenDisabling"/> 为 true 且为 Mod 时，
+    /// 禁用会移入 <c>modslibrary/</c>，启用会从 <c>modslibrary/</c> 移回 <c>mods/</c>。
+    /// </summary>
+    ContentPack SetEnabled(ContentKind kind, string gameDirectory, ContentPack pack, bool enabled, bool moveToLibraryWhenDisabling) =>
+        SetEnabled(kind, gameDirectory, pack, enabled);
+
     /// <summary>列出当前内容目录中的原地 <c>.bak</c> 旧版备份。</summary>
     IReadOnlyList<ContentPack> ListBackups(ContentKind kind, string gameDirectory);
 
@@ -55,6 +62,20 @@ public interface IContentManager
         bool overwrite,
         IContentMetadataReader metadataReader,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// 导入文件，并在导入 Mod 时保护被其他 Mod 集引用的同 ModId 文件
+    /// （移入 <c>modslibrary/</c> 而不是归档为 <c>.bak</c>）。
+    /// </summary>
+    Task<IReadOnlyList<string>> ImportWithBackupAsync(
+        ContentKind kind,
+        string gameDirectory,
+        string sourcePath,
+        bool overwrite,
+        IContentMetadataReader metadataReader,
+        IReadOnlySet<string>? protectedFileNames,
+        CancellationToken ct = default) =>
+        ImportWithBackupAsync(kind, gameDirectory, sourcePath, overwrite, metadataReader, ct);
 
     /// <summary>在资源管理器里定位该条目。</summary>
     void RevealInExplorer(ContentPack pack);
@@ -104,38 +125,62 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
 
     public IReadOnlyList<ContentPack> List(ContentKind kind, string gameDirectory)
     {
-        var directory = GetContentDirectory(kind, gameDirectory);
-        if (!Directory.Exists(directory))
-        {
-            return [];
-        }
-
         var result = new List<ContentPack>();
-
-        foreach (var path in Directory.EnumerateFileSystemEntries(directory))
+        var directory = GetContentDirectory(kind, gameDirectory);
+        if (Directory.Exists(directory))
         {
-            var name = Path.GetFileName(path);
-            if (string.IsNullOrEmpty(name) || IsHidden(name))
+            foreach (var path in Directory.EnumerateFileSystemEntries(directory))
             {
-                continue;
-            }
-
-            var isDirectory = Directory.Exists(path);
-            if (kind == ContentKind.Saves)
-            {
-                // 存档只认解压后的世界文件夹
-                if (!isDirectory)
+                var name = Path.GetFileName(path);
+                if (string.IsNullOrEmpty(name) || IsHidden(name))
                 {
                     continue;
                 }
-            }
-            else if (isDirectory ? kind == ContentKind.Mods : !IsPackFile(kind, path))
-            {
-                // 资源包与光影包可以是解压后的文件夹，mods 则只认文件（加载器不会读子目录）
-                continue;
-            }
 
-            result.Add(new ContentPack(name, path, isDirectory, GetSize(path, isDirectory), GetModified(path)));
+                var isDirectory = Directory.Exists(path);
+                if (kind == ContentKind.Saves)
+                {
+                    // 存档只认解压后的世界文件夹
+                    if (!isDirectory)
+                    {
+                        continue;
+                    }
+                }
+                else if (isDirectory ? kind == ContentKind.Mods : !IsPackFile(kind, path))
+                {
+                    // 资源包与光影包可以是解压后的文件夹，mods 则只认文件（加载器不会读子目录）
+                    continue;
+                }
+
+                result.Add(new ContentPack(name, path, isDirectory, GetSize(path, isDirectory), GetModified(path)));
+            }
+        }
+
+        if (kind == ContentKind.Mods)
+        {
+            var libraryDir = ContentFolders.GetModsLibraryDirectory(gameDirectory);
+            if (Directory.Exists(libraryDir))
+            {
+                foreach (var path in Directory.EnumerateFiles(libraryDir))
+                {
+                    var name = Path.GetFileName(path);
+                    if (string.IsNullOrEmpty(name)
+                        || IsHidden(name)
+                        || name.EndsWith(ContentPack.BackupSuffix, StringComparison.OrdinalIgnoreCase)
+                        || !IsPackFile(kind, path))
+                    {
+                        continue;
+                    }
+
+                    result.Add(new ContentPack(
+                        name,
+                        path,
+                        IsDirectory: false,
+                        GetSize(path, isDirectory: false),
+                        GetModified(path),
+                        IsInLibrary: true));
+                }
+            }
         }
 
         return result
@@ -304,10 +349,13 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
 
     public void Delete(ContentKind kind, string gameDirectory, ContentPack pack)
     {
-        // 只删内容目录里的条目：pack 来自列表，但仍做一次包含性检查，
-        // 避免误传外部路径把别处的文件删掉。
+        // 只删内容目录（或 Mod 仓库目录）里的条目，避免误传外部路径把别处的文件删掉。
         var directory = GetContentDirectory(kind, gameDirectory);
-        if (!IsInside(directory, pack.FullPath))
+        var insideContent = IsInside(directory, pack.FullPath);
+        var insideLibrary = kind == ContentKind.Mods
+                            && IsInside(ContentFolders.GetModsLibraryDirectory(gameDirectory), pack.FullPath);
+
+        if (!insideContent && !insideLibrary)
         {
             throw new InvalidOperationException($"{pack.FullPath} 不在 {directory} 内，已拒绝删除。");
         }
@@ -322,7 +370,15 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         }
     }
 
-    public ContentPack SetEnabled(ContentKind kind, string gameDirectory, ContentPack pack, bool enabled)
+    public ContentPack SetEnabled(ContentKind kind, string gameDirectory, ContentPack pack, bool enabled) =>
+        SetEnabled(kind, gameDirectory, pack, enabled, moveToLibraryWhenDisabling: false);
+
+    public ContentPack SetEnabled(
+        ContentKind kind,
+        string gameDirectory,
+        ContentPack pack,
+        bool enabled,
+        bool moveToLibraryWhenDisabling)
     {
         if (pack.IsDirectory || kind == ContentKind.Saves)
         {
@@ -330,7 +386,11 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         }
 
         var directory = GetContentDirectory(kind, gameDirectory);
-        if (!IsInside(directory, pack.FullPath))
+        var libraryDir = ContentFolders.GetModsLibraryDirectory(gameDirectory);
+        var insideContent = IsInside(directory, pack.FullPath);
+        var insideLibrary = kind == ContentKind.Mods && IsInside(libraryDir, pack.FullPath);
+
+        if (!insideContent && !insideLibrary)
         {
             throw new InvalidOperationException($"{pack.FullPath} 不在 {directory} 内，已拒绝修改。");
         }
@@ -343,6 +403,48 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         if (!File.Exists(pack.FullPath))
         {
             throw new FileNotFoundException($"找不到文件：{pack.FullPath}", pack.FullPath);
+        }
+
+        var baseName = ModProfileService.NormalizeBaseFileName(pack.Name);
+
+        // 从 modslibrary/ 启用 → 移回 mods/
+        if (pack.IsInLibrary && enabled)
+        {
+            Directory.CreateDirectory(directory);
+            var enabledPath = Path.Combine(directory, baseName);
+            if (File.Exists(enabledPath) || Directory.Exists(enabledPath))
+            {
+                throw new IOException($"mods 目录已存在同名文件：{baseName}");
+            }
+
+            File.Move(pack.FullPath, enabledPath);
+            return new ContentPack(
+                baseName,
+                enabledPath,
+                IsDirectory: false,
+                GetSize(enabledPath, isDirectory: false),
+                GetModified(enabledPath),
+                IsInLibrary: false);
+        }
+
+        // 从 mods/ 禁用并启用仓库模式 → 移入 modslibrary/
+        if (!enabled && kind == ContentKind.Mods && moveToLibraryWhenDisabling)
+        {
+            Directory.CreateDirectory(libraryDir);
+            var libraryPath = Path.Combine(libraryDir, baseName);
+            if (File.Exists(libraryPath) || Directory.Exists(libraryPath))
+            {
+                throw new IOException($"modslibrary 目录已存在同名文件：{baseName}");
+            }
+
+            File.Move(pack.FullPath, libraryPath);
+            return new ContentPack(
+                baseName,
+                libraryPath,
+                IsDirectory: false,
+                GetSize(libraryPath, isDirectory: false),
+                GetModified(libraryPath),
+                IsInLibrary: true);
         }
 
         var targetPath = enabled
@@ -361,7 +463,8 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
             targetPath,
             IsDirectory: false,
             GetSize(targetPath, isDirectory: false),
-            GetModified(targetPath));
+            GetModified(targetPath),
+            IsInLibrary: pack.IsInLibrary);
     }
 
     public IReadOnlyList<ContentPack> ListBackups(ContentKind kind, string gameDirectory) =>
@@ -374,7 +477,9 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
             return null;
         }
 
-        var directory = GetContentDirectory(kind, gameDirectory);
+        var directory = kind == ContentKind.Mods && pack.IsInLibrary
+            ? ContentFolders.GetModsLibraryDirectory(gameDirectory)
+            : GetContentDirectory(kind, gameDirectory);
         return ContentBackupHelper.ArchiveToBackup(directory, pack.FullPath);
     }
 
@@ -384,12 +489,14 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
     public int DeleteAllBackups(ContentKind kind, string gameDirectory)
     {
         var directory = GetContentDirectory(kind, gameDirectory);
+        var libraryDir = ContentFolders.GetModsLibraryDirectory(gameDirectory);
         var backups = ContentBackupHelper.ListBackups(kind, gameDirectory);
         var deleted = 0;
 
         foreach (var backup in backups)
         {
-            if (!IsInside(directory, backup.FullPath))
+            if (!IsInside(directory, backup.FullPath)
+                && !(kind == ContentKind.Mods && IsInside(libraryDir, backup.FullPath)))
             {
                 continue;
             }
@@ -410,12 +517,22 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         return deleted;
     }
 
+    public Task<IReadOnlyList<string>> ImportWithBackupAsync(
+        ContentKind kind,
+        string gameDirectory,
+        string sourcePath,
+        bool overwrite,
+        IContentMetadataReader metadataReader,
+        CancellationToken ct = default) =>
+        ImportWithBackupAsync(kind, gameDirectory, sourcePath, overwrite, metadataReader, protectedFileNames: null, ct);
+
     public async Task<IReadOnlyList<string>> ImportWithBackupAsync(
         ContentKind kind,
         string gameDirectory,
         string sourcePath,
         bool overwrite,
         IContentMetadataReader metadataReader,
+        IReadOnlySet<string>? protectedFileNames,
         CancellationToken ct = default)
     {
         await ImportAsync(kind, gameDirectory, sourcePath, overwrite, ct).ConfigureAwait(false);
@@ -433,6 +550,7 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         }
 
         var directory = GetContentDirectory(kind, gameDirectory);
+        var libraryDir = ContentFolders.GetModsLibraryDirectory(gameDirectory);
         var fullTarget = Path.GetFullPath(Path.Combine(directory, entryName));
         if (!File.Exists(fullTarget))
         {
@@ -458,6 +576,20 @@ public sealed class ContentManager(MinecraftPaths paths) : IContentManager
         {
             try
             {
+                var baseName = ModProfileService.NormalizeBaseFileName(sibling.Name);
+                if (protectedFileNames is not null && protectedFileNames.Contains(baseName))
+                {
+                    // 受其他 Mod 集保护的文件绝不归档为 .bak：移入 modslibrary/ 保留原文件
+                    Directory.CreateDirectory(libraryDir);
+                    var libTarget = Path.Combine(libraryDir, baseName);
+                    if (!File.Exists(libTarget))
+                    {
+                        File.Move(sibling.FullPath, libTarget);
+                    }
+
+                    continue;
+                }
+
                 if (ContentBackupHelper.ArchiveToBackup(directory, sibling.FullPath) is { } backupPath)
                 {
                     archived.Add(Path.GetFileName(backupPath));
